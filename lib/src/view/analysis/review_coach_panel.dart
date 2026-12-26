@@ -1,0 +1,262 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:lichess_mobile/src/model/analysis/move_classification.dart';
+import 'package:lichess_mobile/src/model/game/player.dart';
+import 'package:lichess_mobile/src/utils/studio_store.dart';
+import 'package:lichess_mobile/src/utils/voice_coach.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Chess.com-style Review & Voice Coach panel rendered beneath Lichess's GameSummaryTable.
+class ReviewCoachPanel extends StatefulWidget {
+  const ReviewCoachPanel({
+    required this.playersAnalysis,
+    required this.pgnHeaders,
+    super.key,
+  });
+
+  final PlayersAnalysis playersAnalysis;
+  final IMap<String, String> pgnHeaders;
+
+  @override
+  State<ReviewCoachPanel> createState() => _ReviewCoachPanelState();
+}
+
+class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
+  bool _speaking = false;
+  double _rate = 1.0;
+  bool _saved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    VoiceCoach.getRate().then((r) {
+      if (mounted) setState(() => _rate = r);
+    });
+  }
+
+  @override
+  void dispose() {
+    VoiceCoach.stop();
+    super.dispose();
+  }
+
+  String _buildCoachReport() {
+    final w = widget.playersAnalysis.white;
+    final b = widget.playersAnalysis.black;
+    final whiteName = widget.pgnHeaders.get('White') ?? 'White';
+    final blackName = widget.pgnHeaders.get('Black') ?? 'Black';
+    final result = widget.pgnHeaders.get('Result') ?? '*';
+
+    final parts = <String>[
+      'Game review complete. Result: $result.',
+      if (w.accuracy != null && b.accuracy != null)
+        '$whiteName scored ${w.accuracy} percent accuracy, and $blackName scored ${b.accuracy} percent accuracy.',
+      '$whiteName had ${w.blunders} blunders, ${w.mistakes} mistakes, and ${w.inaccuracies} inaccuracies.',
+      '$blackName had ${b.blunders} blunders, ${b.mistakes} mistakes, and ${b.inaccuracies} inaccuracies.',
+    ];
+
+    if (w.phases?.opening != null && b.phases?.opening != null) {
+      parts.add(
+        'Opening accuracy: $whiteName ${w.phases!.opening} percent versus $blackName ${b.phases!.opening} percent.',
+      );
+    }
+    if (w.phases?.endgame != null && b.phases?.endgame != null) {
+      parts.add(
+        'Endgame accuracy: $whiteName ${w.phases!.endgame} percent versus $blackName ${b.phases!.endgame} percent.',
+      );
+    }
+
+    if (w.blunders + b.blunders == 0) {
+      parts.add('Very clean game with zero blunders from either side.');
+    } else {
+      parts.add('Review the critical mistakes in your Blunder Notebook to sharpen tactical accuracy.');
+    }
+    return parts.join(' ');
+  }
+
+  Future<void> _toggleSpeak() async {
+    if (_speaking) {
+      await VoiceCoach.stop();
+      if (mounted) setState(() => _speaking = false);
+      return;
+    }
+    setState(() => _speaking = true);
+    await VoiceCoach.speak(_buildCoachReport(), rate: _rate);
+  }
+
+  Future<void> _saveToNotebook() async {
+    final w = widget.playersAnalysis.white;
+    final b = widget.playersAnalysis.black;
+    final whiteName = widget.pgnHeaders.get('White') ?? 'White';
+    final blackName = widget.pgnHeaders.get('Black') ?? 'Black';
+    final opening = widget.pgnHeaders.get('Opening') ?? 'Reviewed Game';
+    await StudioStore.addBlunderNote(<String, dynamic>{
+      'id': DateTime.now().millisecondsSinceEpoch.toString(),
+      'title': '$whiteName vs $blackName',
+      'opening': opening,
+      'summary':
+          'White: ${w.blunders} blunders, ${w.mistakes} mistakes · Black: ${b.blunders} blunders, ${b.mistakes} mistakes',
+      'solved': false,
+    });
+    if (mounted) {
+      setState(() => _saved = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Saved to Blunder Notebook')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final w = widget.playersAnalysis.white;
+    final b = widget.playersAnalysis.black;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: theme.dividerColor.withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.record_voice_over_outlined, size: 20, color: Color(0xFF3692E7)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Voice Coach Review',
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    DropdownButton<double>(
+                      value: _rate,
+                      underline: const SizedBox.shrink(),
+                      isDense: true,
+                      items: const [
+                        DropdownMenuItem(value: 0.85, child: Text('0.85x')),
+                        DropdownMenuItem(value: 1.0, child: Text('1.0x')),
+                        DropdownMenuItem(value: 1.2, child: Text('1.2x')),
+                        DropdownMenuItem(value: 1.4, child: Text('1.4x')),
+                      ],
+                      onChanged: (v) async {
+                        if (v == null) return;
+                        setState(() => _rate = v);
+                        await VoiceCoach.setRate(v);
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _buildCoachReport(),
+                  style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _toggleSpeak,
+                      icon: Icon(_speaking ? Icons.stop_rounded : Icons.volume_up_rounded, size: 18),
+                      label: Text(_speaking ? 'Stop Coach' : 'Listen to Coach'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _saved ? null : _saveToNotebook,
+                      icon: Icon(_saved ? Icons.check : Icons.bookmark_add_outlined, size: 18),
+                      label: Text(_saved ? 'Saved' : 'Save to Notebook'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: theme.dividerColor.withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Move Classification Guide (All 10 Types)',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: MoveClassification.values.map((c) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: c.color.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: c.color.withValues(alpha: 0.45)),
+                      ),
+                      child: Text(
+                        '${c.glyph} ${c.label}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: c.color,
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                _ErrorRow('Inaccuracies (?!)', w.inaccuracies, b.inaccuracies, const Color(0xFFF7C045)),
+                _ErrorRow('Mistakes (?)', w.mistakes, b.mistakes, const Color(0xFFE58F2A)),
+                _ErrorRow('Blunders (??)', w.blunders, b.blunders, const Color(0xFFCA3431)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorRow extends StatelessWidget {
+  const _ErrorRow(this.label, this.whiteCount, this.blackCount, this.color);
+
+  final String label;
+  final int whiteCount;
+  final int blackCount;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 36,
+            child: Text('$whiteCount', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+          ),
+          Expanded(
+            child: Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+          ),
+          SizedBox(
+            width: 36,
+            child: Text('$blackCount', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+          ),
+        ],
+      ),
+    );
+  }
+}
