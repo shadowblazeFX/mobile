@@ -72,12 +72,8 @@ jobs:
           if [ -n "$PLAY_STORE_UPLOAD_KEY" ] && [ -n "$KEYSTORE_KEY_ALIAS" ] && [ -n "$KEYSTORE_STORE_PASSWORD" ] && [ -n "$KEYSTORE_KEY_PASSWORD" ]; then
             echo "Using repository signing keystore from GitHub Secrets."
             echo "$PLAY_STORE_UPLOAD_KEY" | base64 --decode > app/upload-keystore.jks
-            cat <<KEYPROPS > key.properties
-          storeFile=upload-keystore.jks
-          keyAlias=$KEYSTORE_KEY_ALIAS
-          storePassword=$KEYSTORE_STORE_PASSWORD
-          keyPassword=$KEYSTORE_KEY_PASSWORD
-          KEYPROPS
+            printf "storeFile=upload-keystore.jks\nkeyAlias=%s\nstorePassword=%s\nkeyPassword=%s\n" \
+              "$KEYSTORE_KEY_ALIAS" "$KEYSTORE_STORE_PASSWORD" "$KEYSTORE_KEY_PASSWORD" > key.properties
           else
             echo "No signing secrets found; generating temporary release keystore so APK compiles and installs."
             keytool -genkeypair -v \
@@ -89,12 +85,7 @@ jobs:
               -storepass lichessbuild \
               -keypass lichessbuild \
               -dname "CN=Lichess Mobile Custom, OU=Mobile, O=CustomBuild, L=Unknown, S=Unknown, C=US"
-            cat <<KEYPROPS > key.properties
-          storeFile=upload-keystore.jks
-          keyAlias=release
-          storePassword=lichessbuild
-          keyPassword=lichessbuild
-          KEYPROPS
+            printf "storeFile=upload-keystore.jks\nkeyAlias=release\nstorePassword=lichessbuild\nkeyPassword=lichessbuild\n" > key.properties
           fi
 
       - name: Build universal release APK
