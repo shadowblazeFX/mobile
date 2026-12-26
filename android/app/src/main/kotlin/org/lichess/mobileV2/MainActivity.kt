@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import android.util.Log
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -20,6 +22,8 @@ class MainActivity: FlutterActivity() {
   private val SYSTEM_CHANNEL = "mobile.lichess.org/system"
   private val SHARE_CHANNEL = "mobile.lichess.org/share"
   private val SHARE_EVENTS_CHANNEL = "mobile.lichess.org/share/events"
+  private val TTS_CHANNEL = "mobile.lichess.org/tts"
+  private var tts: TextToSpeech? = null
 
   // PGN the app was cold-started with, served once via the `getInitialPgn` method
   // call. Also holds a PGN shared while running if Flutter isn't listening yet.
@@ -37,6 +41,13 @@ class MainActivity: FlutterActivity() {
   // intent, so app_links would read the wrong URI; setIntent() updates the activity's current intent
   // to the freshly received one so app_links surfaces it correctly. (OAuth callbacks no longer pass
   // through here — flutter_appauth captures them in its own RedirectUriReceiverActivity.)
+  override fun onDestroy() {
+    tts?.stop()
+    tts?.shutdown()
+    tts = null
+    super.onDestroy()
+  }
+
   override fun onNewIntent(intent: Intent) {
     setIntent(intent)
     super.onNewIntent(intent)
@@ -76,6 +87,27 @@ class MainActivity: FlutterActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+    tts = TextToSpeech(this) { status ->
+      if (status == TextToSpeech.SUCCESS) {
+        tts?.language = Locale.US
+      }
+    }
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "speak" -> {
+          val text = call.argument<String>("text") ?: ""
+          val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
+          tts?.setSpeechRate(rate)
+          tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach_utterance")
+          result.success(null)
+        }
+        "stop" -> {
+          tts?.stop()
+          result.success(null)
+        }
+        else -> result.notImplemented()
+      }
+    }
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GESTURES_CHANNEL).setMethodCallHandler {
       call, result ->
       if (call.method == "setSystemGestureExclusionRects") {
