@@ -25,6 +25,7 @@ import 'package:lichess_mobile/src/view/broadcast/broadcast_list_screen.dart';
 import 'package:lichess_mobile/src/view/watch/live_tv_channels_screen.dart';
 import 'package:lichess_mobile/src/view/watch/streamer_screen.dart';
 import 'package:lichess_mobile/src/view/watch/tv_screen.dart';
+import 'package:lichess_mobile/src/view/watch/video_library_screen.dart';
 import 'package:lichess_mobile/src/widgets/haptic_refresh_indicator.dart';
 import 'package:lichess_mobile/src/widgets/list.dart';
 import 'package:lichess_mobile/src/widgets/platform.dart';
@@ -187,6 +188,21 @@ class _BodyState() extends ConsumerState<_Body> {
     final content = [
       if (_worker != null) _BroadcastWidget(broadcastList, _worker!),
       const _BroadcastCalendarCard(),
+      ListSection(
+        margin: Styles.bodySectionPadding.copyWith(top: 12.0),
+        hasLeading: true,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.video_library_outlined),
+            trailing: Theme.of(context).platform == TargetPlatform.iOS
+                ? const CupertinoListTileChevron()
+                : null,
+            title: const Text('Video Library'),
+            subtitle: const Text('Openings, tactics, endgames & master games'),
+            onTap: () => Navigator.of(context).push(VideoLibraryScreen.buildRoute()),
+          ),
+        ],
+      ),
       if (isTablet)
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
