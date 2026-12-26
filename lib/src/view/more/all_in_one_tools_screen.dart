@@ -340,7 +340,7 @@ class _CoordinateSprintScreenState extends State<_CoordinateSprintScreen> {
                 final rank = 8 - (idx ~/ 8);
                 final fileIdx = idx % 8;
                 final sq = '${_files[fileIdx]}$rank';
-                final isLight = (fileIdx + rank) % 2 == 1;
+                final isLight = (fileIdx + rank) % 2 == 0;
                 return GestureDetector(
                   onTap: () {
                     if (!_running) return;
