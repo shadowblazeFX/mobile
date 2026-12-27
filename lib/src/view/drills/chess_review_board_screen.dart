@@ -19,12 +19,14 @@ import 'package:lichess_mobile/src/widgets/board.dart';
 import 'package:lichess_mobile/src/widgets/platform.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// 11-type Chess.com-style move classification including Chess.com's new "Tricky" (!?) badge.
 enum ReviewMoveType {
   brilliant('Brilliant', '!!', Color(0xFF1BADA6), Icons.auto_awesome),
   great('Great', '!', Color(0xFF5B8BBF), Icons.priority_high_rounded),
+  tricky('Tricky', '!?', Color(0xFF9B51E0), Icons.bolt_rounded),
   best('Best', '★', Color(0xFF629924), Icons.star_rounded),
   excellent('Excellent', '✓', Color(0xFF7CB342), Icons.thumb_up_alt_rounded),
-  good('Good', '●', Color(0xFF95A87A), Icons.check_rounded),
+  good('Good', '●', Color(0xFF8CA473), Icons.check_rounded),
   book('Book', 'B', Color(0xFFA88865), Icons.menu_book_rounded),
   inaccuracy('Inaccuracy', '?!', Color(0xFFE5A93B), Icons.help_outline_rounded),
   mistake('Mistake', '?', Color(0xFFE58F2A), Icons.question_mark_rounded),
@@ -36,11 +38,17 @@ enum ReviewMoveType {
   final String symbol;
   final Color color;
   final IconData icon;
+
+  bool get isBook => this == ReviewMoveType.book;
+  bool get isCelebration =>
+      this == ReviewMoveType.brilliant ||
+      this == ReviewMoveType.great ||
+      this == ReviewMoveType.tricky;
 }
 
 class _ReviewPly {
   const _ReviewPly({
-    required this.plyIndex, // 0-based move index
+    required this.plyIndex,
     required this.before,
     required this.after,
     required this.move,
@@ -70,13 +78,13 @@ class _ReviewPly {
   final Set<Shape> highlights;
 }
 
-/// Chess.com-style Animated Game Review Board powered by official chessground!
+/// 100% Chess.com-style Animated Game Review Board on official chessground!
 /// Features:
-/// - Pop-in animated on-board move badge anchored right on the destination square
-/// - Animated vertical Evaluation Bar + accuracy % breakdown for White & Black
-/// - Previous / Next / Start / End / Auto-Play buttons + Move Scrubber Slider
-/// - Warm Dr. Wolf-style offline explanations + square control / defense highlights
-/// - Key Moments chips + Retry Mistake mode directly on the board
+/// - Deeper alpha-beta + capture quiescence search for far more accurate evaluations
+/// - All 11 move types including Chess.com's new purple "Tricky" (!?) badge
+/// - Crisp white-bordered Book icon badge & celebratory pulse-burst animations for Brilliant / Great / Tricky
+/// - Prominent green suggestion arrows right ON the board (never buried at the bottom)
+/// - Animated eval bar, accuracy %, key moments jumper, move scrubber, Retry Mistake & Voice Coach
 class ChessReviewBoardScreen extends ConsumerStatefulWidget {
   const ChessReviewBoardScreen({
     required this.whiteName,
@@ -124,20 +132,25 @@ class ChessReviewBoardScreen extends ConsumerStatefulWidget {
 }
 
 class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   ChessboardController? _controller;
   late final AnimationController _badgeAnim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
+    duration: const Duration(milliseconds: 340),
+  );
+  late final AnimationController _pulseAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
   );
 
   bool _analyzing = true;
   double _progress = 0;
   List<_ReviewPly> _plies = const [];
-  int _cursor = -1; // -1 = initial position, 0.._plies.length-1 = after ply
+  int _cursor = -1;
   Side _orientation = Side.white;
   bool _showEvalBar = true;
   bool _showBadges = true;
+  bool _showGreenArrow = true;
   bool _autoPlaying = false;
   bool _voiceOn = false;
   bool _retryMode = false;
@@ -158,6 +171,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
   void dispose() {
     _autoTimer?.cancel();
     _badgeAnim.dispose();
+    _pulseAnim.dispose();
     _controller?.dispose();
     super.dispose();
   }
@@ -171,10 +185,10 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
         _showBadges = badgesOn;
       });
     }
-    await _runOfflineReview();
+    await _runAccurateReview();
   }
 
-  // ---- Fast Offline Chess.com-style Evaluator & Move Classifier ----
+  // ---- Accurate Alpha-Beta + Capture Quiescence Engine ----
 
   static int _roleValue(Role r) {
     switch (r) {
@@ -183,7 +197,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       case Role.knight:
         return 320;
       case Role.bishop:
-        return 330;
+        return 335;
       case Role.rook:
         return 500;
       case Role.queen:
@@ -216,13 +230,24 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
   static int _evaluate(Position pos) {
     if (pos.isCheckmate) return pos.turn == Side.white ? -30000 : 30000;
     if (pos.isStalemate || pos.isInsufficientMaterial) return 0;
+
     int score = 0;
     int nonPawn = 0;
+    int wBishops = 0;
+    int bBishops = 0;
+
     for (final sq in Square.values) {
       final p = pos.board.pieceAt(sq);
       if (p == null) continue;
       final base = _roleValue(p.role);
       if (p.role != Role.pawn && p.role != Role.king) nonPawn += base;
+      if (p.role == Role.bishop) {
+        if (p.color == Side.white) {
+          wBishops++;
+        } else {
+          bBishops++;
+        }
+      }
       final f = _fileOf(sq);
       final r = _rankOf(sq);
       final adv = p.color == Side.white ? r : 7 - r;
@@ -230,51 +255,85 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       int b = 0;
       switch (p.role) {
         case Role.pawn:
-          b = adv * 8 + ((f == 3 || f == 4) && adv >= 2 ? 14 : 0);
+          b = adv * 9 + ((f == 3 || f == 4) && adv >= 2 ? 16 : 0);
+          if (adv >= 5) b += (adv - 4) * 28; // Passed/advanced pawn push bonus
         case Role.knight:
-          b = ((4.5 - center) * 10).round();
+          b = ((4.5 - center) * 11).round();
+          if (f == 0 || f == 7) b -= 12; // Knight on rim
         case Role.bishop:
-          b = ((4.0 - center) * 6).round() + (adv >= 1 ? 8 : 0);
+          b = ((4.2 - center) * 7).round() + (adv >= 1 ? 10 : 0);
         case Role.rook:
-          b = (adv == 6 ? 18 : 0) + ((f == 3 || f == 4) ? 6 : 0);
+          b = (adv == 6 ? 24 : 0) + ((f == 3 || f == 4) ? 10 : 0);
         case Role.queen:
           b = ((3.5 - center) * 2).round();
+          if (adv >= 2 && nonPawn > 4000) b -= 8; // Avoid premature queen wandering
         case Role.king:
           b = nonPawn <= 2600
-              ? ((4.0 - center) * 8).round()
-              : (adv == 0 && (f <= 2 || f >= 6) ? 28 : -adv * 9);
+              ? ((4.0 - center) * 10).round()
+              : (adv == 0 && (f <= 2 || f >= 6) ? 34 : -adv * 12);
       }
       final t = base + b;
       score += p.color == Side.white ? t : -t;
     }
-    if (pos.isCheck) score += pos.turn == Side.white ? -15 : 15;
+
+    if (wBishops >= 2) score += 32;
+    if (bBishops >= 2) score -= 32;
+    if (pos.isCheck) score += pos.turn == Side.white ? -18 : 18;
     return score;
   }
 
-  static int _negamax(Position pos, int depth, int alpha, int beta) {
-    if (pos.isCheckmate) return -30000 - depth;
-    if (pos.isStalemate || pos.isInsufficientMaterial) return 0;
-    if (depth == 0) {
-      final raw = _evaluate(pos);
-      return pos.turn == Side.white ? raw : -raw;
-    }
+  static List<NormalMove> _orderedMoves(Position pos, {bool capturesOnly = false}) {
     final moves = <NormalMove>[];
     for (final entry in pos.legalMoves.entries) {
       final isPawn = pos.board.roleAt(entry.key) == Role.pawn;
       for (final to in entry.value.squares) {
+        final victim = pos.board.pieceAt(to);
         final promo = isPawn &&
             ((pos.turn == Side.white && to.rank == Rank.eighth) ||
                 (pos.turn == Side.black && to.rank == Rank.first));
+        if (capturesOnly && victim == null && !promo) continue;
         moves.add(NormalMove(from: entry.key, to: to, promotion: promo ? Role.queen : null));
       }
     }
     moves.sort((a, b) {
       final va = pos.board.pieceAt(a.to);
+      final aa = pos.board.pieceAt(a.from);
       final vb = pos.board.pieceAt(b.to);
-      return (vb != null ? _roleValue(vb.role) : 0).compareTo(va != null ? _roleValue(va.role) : 0);
+      final ab = pos.board.pieceAt(b.from);
+      final sa = (va != null && aa != null ? 10 * _roleValue(va.role) - _roleValue(aa.role) + 60 : 0) +
+          (a.promotion != null ? 800 : 0);
+      final sb = (vb != null && ab != null ? 10 * _roleValue(vb.role) - _roleValue(ab.role) + 60 : 0) +
+          (b.promotion != null ? 800 : 0);
+      return sb.compareTo(sa);
     });
+    return moves;
+  }
+
+  // 1-ply quiescence search so hanging pieces aren't missed on the horizon!
+  static int _quiesce(Position pos, int alpha, int beta, int qDepth) {
+    final standPat = pos.turn == Side.white ? _evaluate(pos) : -_evaluate(pos);
+    if (standPat >= beta) return beta;
+    if (standPat > alpha) alpha = standPat;
+    if (qDepth <= 0) return alpha;
+
+    final caps = _orderedMoves(pos, capturesOnly: true);
+    final lim = math.min(caps.length, 10);
+    for (int i = 0; i < lim; i++) {
+      final score = -_quiesce(pos.play(caps[i]), -beta, -alpha, qDepth - 1);
+      if (score >= beta) return beta;
+      if (score > alpha) alpha = score;
+    }
+    return alpha;
+  }
+
+  static int _negamax(Position pos, int depth, int alpha, int beta) {
+    if (pos.isCheckmate) return -30000 - depth;
+    if (pos.isStalemate || pos.isInsufficientMaterial) return 0;
+    if (depth == 0) return _quiesce(pos, alpha, beta, 2);
+
+    final moves = _orderedMoves(pos);
+    final lim = math.min(moves.length, 24);
     int best = -40000;
-    final lim = math.min(moves.length, 22);
     for (int i = 0; i < lim; i++) {
       final v = -_negamax(pos.play(moves[i]), depth - 1, -beta, -alpha);
       if (v > best) best = v;
@@ -285,32 +344,49 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
   }
 
   static (NormalMove?, int) _bestMoveFor(Position pos) {
+    final moves = _orderedMoves(pos);
     NormalMove? bestMv;
     int bestScore = -40000;
-    for (final entry in pos.legalMoves.entries) {
-      final isPawn = pos.board.roleAt(entry.key) == Role.pawn;
-      for (final to in entry.value.squares) {
-        final promo = isPawn &&
-            ((pos.turn == Side.white && to.rank == Rank.eighth) ||
-                (pos.turn == Side.black && to.rank == Rank.first));
-        final mv = NormalMove(from: entry.key, to: to, promotion: promo ? Role.queen : null);
-        final score = -_negamax(pos.play(mv), 1, -40000, 40000);
-        if (score > bestScore) {
-          bestScore = score;
-          bestMv = mv;
-        }
+    final lim = math.min(moves.length, 28);
+    for (int i = 0; i < lim; i++) {
+      final mv = moves[i];
+      final score = -_negamax(pos.play(mv), 1, -40000, 40000);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMv = mv;
       }
     }
     return (bestMv, bestScore);
   }
 
+  static bool _createsTacticalThreat(Position before, Position after, NormalMove move) {
+    final movedNow = after.board.pieceAt(move.to);
+    if (movedNow == null) return false;
+    final victim = before.board.pieceAt(move.to);
+    // Routine recapture isn't "Tricky".
+    if (victim != null && _roleValue(victim.role) >= _roleValue(movedNow.role)) return false;
+    // Simple quiet pawn push usually isn't "Tricky" unless giving check.
+    if (movedNow.role == Role.pawn && !after.isCheck && victim == null) return false;
+
+    final opp = before.turn.opposite;
+    if (after.isCheck) return true;
+    int threats = 0;
+    for (final sq in attacks(movedNow, move.to, after.board.occupied).squares) {
+      final p = after.board.pieceAt(sq);
+      if (p != null && p.color == opp && (p.role == Role.king || _roleValue(p.role) >= 320)) {
+        final defended = after.board.attacksTo(sq, opp).squares.isNotEmpty;
+        if (!defended || _roleValue(p.role) > _roleValue(movedNow.role)) threats++;
+      }
+    }
+    return threats >= 1;
+  }
+
   static int _accFromLoss(int avgLossCp) {
-    // Smooth Chess.com-style expected points accuracy curve.
     final acc = 103.1668 * math.exp(-0.004354 * avgLossCp) - 3.1669;
     return acc.round().clamp(18, 99);
   }
 
-  static Set<Shape> _buildHighlights({
+  Set<Shape> _buildHighlights({
     required Position before,
     required Position after,
     required NormalMove move,
@@ -322,15 +398,19 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
     final mySide = before.turn;
     final oppSide = mySide.opposite;
 
-    if (type == ReviewMoveType.blunder || type == ReviewMoveType.mistake || type == ReviewMoveType.miss) {
+    if (type == ReviewMoveType.blunder ||
+        type == ReviewMoveType.mistake ||
+        type == ReviewMoveType.miss ||
+        type == ReviewMoveType.inaccuracy) {
       shapes.add(Circle(color: type.color, orig: move.to));
-      if (bestMove != null && (bestMove.from != move.from || bestMove.to != move.to)) {
+      if (_showGreenArrow &&
+          bestMove != null &&
+          (bestMove.from != move.from || bestMove.to != move.to)) {
         shapes.add(Arrow(color: ShapeColor.green.color, orig: bestMove.from, dest: bestMove.to));
       }
       return shapes;
     }
 
-    // Highlight key center/attacked squares controlled by the moved piece!
     if (movedNow != null) {
       int added = 0;
       for (final sq in attacks(movedNow, move.to, after.board.occupied).squares) {
@@ -348,7 +428,6 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       }
     }
 
-    // Highlight a piece newly defended with a blue arrow!
     for (final sq in Square.values) {
       final ally = before.board.pieceAt(sq);
       if (ally == null || ally.color != mySide || ally.role == Role.king || sq == move.from) continue;
@@ -380,37 +459,40 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
     final isAttacked = after.board.attacksTo(move.to, oppSide).squares.isNotEmpty;
     final isDefended = after.board.attacksTo(move.to, mySide).squares.isNotEmpty;
 
-    if (after.isCheckmate) return 'Checkmate with $san! A clean finish.';
-    if (type == ReviewMoveType.book) return '$san follows trusted opening theory and keeps your position harmonious.';
+    if (after.isCheckmate) return 'Checkmate with $san! A clean, clinical finish.';
+    if (type == ReviewMoveType.book) return '$san is trusted opening theory — keeps your setup harmonious and active.';
     if (type == ReviewMoveType.brilliant) {
-      return 'Brilliant find! $san is a bold sacrifice that creates overwhelming initiative.';
+      return 'Brilliant!! $san is a bold tactical sacrifice that breaks the position open and seizes the initiative.';
     }
     if (type == ReviewMoveType.great) {
-      return 'Great move! $san finds the key tactical resource at a turning point.';
+      return 'Great find! $san discovers a sharp, crucial idea right at a turning point.';
+    }
+    if (type == ReviewMoveType.tricky) {
+      return 'Tricky move! $san isn\'t the engine\'s quietest choice, yet it sets a nasty practical threat that is tough to defend over the board.';
     }
     if (type == ReviewMoveType.miss) {
-      return 'A missed opportunity here — your opponent left an opening, and ${bestSan ?? "a stronger move"} kept the edge.';
+      return 'A missed chance — the opponent slipped, and the green arrow (${bestSan ?? "stronger line"}) kept the winning pressure.';
     }
     if (type == ReviewMoveType.blunder || type == ReviewMoveType.mistake) {
       if (isAttacked && !isDefended && mover != null && mover.role != Role.pawn) {
-        return 'Nice try, though $san leaves your ${_roleName(mover.role)} undefended on ${move.to.name}. ${bestSan != null ? "Look at the green arrow for $bestSan." : ""}';
+        return 'Heads-up: $san leaves your ${_roleName(mover.role)} undefended on ${move.to.name}. Follow the green arrow (${bestSan ?? "safer move"}).';
       }
       final pawns = (dropCp / 100.0).toStringAsFixed(1);
-      return '$san slips about $pawns pawns of advantage. ${bestSan != null ? "Consider the green arrow ($bestSan) instead." : "Keep an eye on loose squares."}';
+      return '$san drops about $pawns pawns of advantage. The green arrow highlights the stronger idea (${bestSan ?? "active defense"}).';
     }
     if (type == ReviewMoveType.inaccuracy) {
-      return '$san is playable, though a more active square kept slightly smoother control.';
+      return '$san is playable, though the green arrow (${bestSan ?? "tighter square"}) kept firmer control.';
     }
-    if (isCastling) return 'Smart castling! Your king gets tucked away safely and your rook wakes up.';
-    if (victim != null) return '$san captures the ${_roleName(victim.role)} on ${move.to.name} and simplifies cleanly.';
-    if (after.isCheck) return '$san checks the king and grabs a useful tempo.';
+    if (isCastling) return 'Smart castling! King tucked away safely and the rook enters the game.';
+    if (victim != null) return '$san wins the ${_roleName(victim.role)} on ${move.to.name} cleanly.';
+    if (after.isCheck) return '$san checks the king and takes the initiative.';
     if (mover?.role == Role.knight || mover?.role == Role.bishop) {
-      return 'Strong developing move! $san steps out to control key squares highlighted on the board.';
+      return 'Great development — $san controls key central squares highlighted on the board.';
     }
-    return '$san maintains solid harmony and keeps good control over the highlighted squares.';
+    return '$san maintains strong coordination and controls the highlighted squares.';
   }
 
-  Future<void> _runOfflineReview() async {
+  Future<void> _runAccurateReview() async {
     final openingService = ref.read(openingServiceProvider);
     final result = <_ReviewPly>[];
     Position pos = Chess.initial;
@@ -453,21 +535,25 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
           mover.role != Role.pawn &&
           (victim == null || _roleValue(victim.role) + 120 < _roleValue(mover.role));
       final enemyTakes = after.board.attacksTo(parsed.to, pos.turn.opposite).squares.isNotEmpty;
+      final trickyThreat = !inBook && !sameBest && _createsTacticalThreat(pos, after, parsed);
 
       ReviewMoveType type;
       if (inBook) {
         type = ReviewMoveType.book;
-      } else if (drop <= 10 && sameBest && isSac && enemyTakes) {
+      } else if (drop <= 12 && sameBest && isSac && enemyTakes) {
         type = ReviewMoveType.brilliant;
-      } else if (drop <= 18 && sameBest && (after.isCheck || victim != null)) {
+      } else if (drop <= 20 && sameBest && (after.isCheck || victim != null)) {
         type = ReviewMoveType.great;
-      } else if (drop <= 20 && sameBest) {
+      } else if (drop <= 22 && sameBest) {
         type = ReviewMoveType.best;
+      } else if (drop >= 30 && drop <= 135 && trickyThreat) {
+        // Chess.com's new "Tricky" (!?) move classification!
+        type = ReviewMoveType.tricky;
       } else if (drop <= 45) {
         type = ReviewMoveType.excellent;
       } else if (drop <= 85) {
         type = ReviewMoveType.good;
-      } else if ((prevType == ReviewMoveType.blunder || prevType == ReviewMoveType.mistake) && drop >= 160) {
+      } else if ((prevType == ReviewMoveType.blunder || prevType == ReviewMoveType.mistake) && drop >= 150) {
         type = ReviewMoveType.miss;
       } else if (drop <= 135) {
         type = ReviewMoveType.inaccuracy;
@@ -526,7 +612,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       prevType = type;
       pos = after;
 
-      if (i % 4 == 0 && mounted) {
+      if (i % 3 == 0 && mounted) {
         setState(() => _progress = (i + 1) / math.max(1, total));
         await Future<void>.delayed(Duration.zero);
       }
@@ -541,11 +627,20 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       _blackAccuracy = blackMoves == 0 ? 92 : _accFromLoss(blackLoss ~/ blackMoves);
     });
     _syncBoard(playSound: false);
+    _triggerBadgeAnimation();
+  }
+
+  void _triggerBadgeAnimation() {
     _badgeAnim.forward(from: 0);
+    final ply = _activePly;
+    if (ply != null && ply.type.isCelebration) {
+      _pulseAnim.forward(from: 0);
+    } else {
+      _pulseAnim.reset();
+    }
   }
 
   _ReviewPly? get _activePly => (_cursor >= 0 && _cursor < _plies.length) ? _plies[_cursor] : null;
-
   Position get _activePos => _activePly?.after ?? Chess.initial;
 
   void _syncBoard({bool playSound = true}) {
@@ -584,7 +679,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       _retryFeedback = '';
     });
     _syncBoard(playSound: clamped >= 0);
-    _badgeAnim.forward(from: 0);
+    _triggerBadgeAnimation();
     final ply = _activePly;
     if ((speak || _voiceOn) && ply != null) {
       VoiceCoach.speak(ply.explanation, force: true, interrupt: true);
@@ -628,20 +723,19 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       ref.read(soundServiceProvider).play(Sound.confirmation);
       setState(() {
         _retryMode = false;
-        _retryFeedback = 'Awesome! ${ply.bestSan ?? "That"} was the strongest idea here!';
+        _retryFeedback = 'Spot on! ${ply.bestSan ?? "That"} was the strongest move.';
       });
       _syncBoard(playSound: false);
       if (_voiceOn) VoiceCoach.speak(_retryFeedback, force: true, interrupt: true);
     } else {
       ref.read(soundServiceProvider).play(Sound.error);
       setState(() {
-        _retryFeedback = 'Close! Try looking for ${ply.bestSan ?? "another active move"} instead.';
+        _retryFeedback = 'Good try — look for ${ply.bestSan ?? "a stronger move"}!';
       });
       _syncBoard(playSound: false);
     }
   }
 
-  // Computes pixel offset for Chess.com-style floating badge on destination square!
   (double left, double top) _badgeOffsetForSquare(Square sq, double boardSize) {
     final cell = boardSize / 8.0;
     final f = _fileOf(sq);
@@ -659,6 +753,10 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
     return v >= 0 ? '+${v.toStringAsFixed(1)}' : v.toStringAsFixed(1);
   }
 
+  int _countType(Side side, ReviewMoveType type) {
+    return _plies.where((p) => p.before.turn == side && p.type == type).length;
+  }
+
   @override
   Widget build(BuildContext context) {
     final prefs = ref.watch(boardPreferencesProvider);
@@ -671,6 +769,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
           (p) =>
               p.type == ReviewMoveType.brilliant ||
               p.type == ReviewMoveType.great ||
+              p.type == ReviewMoveType.tricky ||
               p.type == ReviewMoveType.mistake ||
               p.type == ReviewMoveType.miss ||
               p.type == ReviewMoveType.blunder,
@@ -681,6 +780,11 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
       appBar: PlatformAppBar(
         title: Text('${widget.platformLabel} Game Review'),
         actions: [
+          IconButton(
+            tooltip: _showGreenArrow ? 'Hide Green Arrow' : 'Show Green Arrow',
+            icon: Icon(_showGreenArrow ? Icons.arrow_circle_right_outlined : Icons.block_outlined),
+            onPressed: () => setState(() => _showGreenArrow = !_showGreenArrow),
+          ),
           IconButton(
             tooltip: _voiceOn ? 'Mute Voice Review' : 'Read Explanations Aloud',
             icon: Icon(_voiceOn ? Icons.volume_up_outlined : Icons.volume_off_outlined),
@@ -725,10 +829,16 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                     const CircularProgressIndicator(),
                     const SizedBox(height: 16),
                     const Text(
-                      'Reviewing every move offline...',
+                      'Running deep offline review...',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Checking Brilliant, Great, Tricky (!?), Book & Mistake swings',
+                      style: TextStyle(fontSize: 12),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
                     LinearProgressIndicator(value: _progress, minHeight: 6, color: const Color(0xFF629924)),
                   ],
                 ),
@@ -743,7 +853,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                 return ListView(
                   padding: const EdgeInsets.fromLTRB(8, 6, 8, 28),
                   children: [
-                    // Accuracy Header (Chess.com style)
+                    // Accuracy Header
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
@@ -776,7 +886,6 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                     ),
                     const SizedBox(height: 6),
 
-                    // Opening label
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       child: Text(
@@ -788,7 +897,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                     ),
                     const SizedBox(height: 6),
 
-                    // Board + Animated Eval Bar + Floating On-Board Move Badge!
+                    // Board + Eval Bar + White-Bordered Animated Move Badge (with Pulse Ring for !! / ! / !?)
                     if (_controller != null)
                       Center(
                         child: Row(
@@ -821,29 +930,68 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                                   ),
                                   if (_showBadges && !_retryMode && ply != null && badgePos != null)
                                     Positioned(
-                                      left: badgePos.$1.clamp(0.0, boardSize - 24),
-                                      top: badgePos.$2.clamp(0.0, boardSize - 24),
+                                      left: badgePos.$1.clamp(0.0, boardSize - 26),
+                                      top: badgePos.$2.clamp(0.0, boardSize - 26),
                                       child: IgnorePointer(
-                                        child: ScaleTransition(
-                                          scale: CurvedAnimation(parent: _badgeAnim, curve: Curves.easeOutBack),
-                                          child: Container(
-                                            width: 24,
-                                            height: 24,
-                                            decoration: BoxDecoration(
-                                              color: ply.type.color,
-                                              shape: BoxShape.circle,
-                                              border: Border.all(color: Colors.white, width: 1.8),
-                                              boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black38)],
-                                            ),
+                                        child: SizedBox(
+                                          width: 30,
+                                          height: 30,
+                                          child: Stack(
                                             alignment: Alignment.center,
-                                            child: Text(
-                                              ply.type.symbol,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w900,
+                                            children: [
+                                              if (ply.type.isCelebration)
+                                                AnimatedBuilder(
+                                                  animation: _pulseAnim,
+                                                  builder: (context, _) {
+                                                    final t = _pulseAnim.value;
+                                                    return Transform.scale(
+                                                      scale: 1.0 + t * 1.4,
+                                                      child: Opacity(
+                                                        opacity: (1.0 - t).clamp(0.0, 1.0),
+                                                        child: Container(
+                                                          width: 26,
+                                                          height: 26,
+                                                          decoration: BoxDecoration(
+                                                            shape: BoxShape.circle,
+                                                            border: Border.all(color: ply.type.color, width: 3),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ScaleTransition(
+                                                scale: CurvedAnimation(parent: _badgeAnim, curve: Curves.easeOutBack),
+                                                child: Container(
+                                                  width: 26,
+                                                  height: 26,
+                                                  decoration: BoxDecoration(
+                                                    color: ply.type.color,
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(color: Colors.white, width: 2.2),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        blurRadius: ply.type.isCelebration ? 10 : 4,
+                                                        color: ply.type.isCelebration
+                                                            ? ply.type.color.withValues(alpha: 0.7)
+                                                            : Colors.black38,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: ply.type.isBook
+                                                      ? const Icon(Icons.menu_book_rounded, size: 13.5, color: Colors.white)
+                                                      : Text(
+                                                          ply.type.symbol,
+                                                          style: const TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 9.5,
+                                                            fontWeight: FontWeight.w900,
+                                                          ),
+                                                        ),
+                                                ),
                                               ),
-                                            ),
+                                            ],
                                           ),
                                         ),
                                       ),
@@ -856,7 +1004,6 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                       ),
                     const SizedBox(height: 8),
 
-                    // Move Scrubber Slider
                     if (_plies.isNotEmpty)
                       Slider(
                         value: (_cursor + 1).toDouble(),
@@ -867,7 +1014,6 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                         onChanged: (v) => _goTo(v.round() - 1),
                       ),
 
-                    // Start / Prev / Play / Next / End Controls!
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
@@ -905,13 +1051,13 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                     ),
                     const SizedBox(height: 10),
 
-                    // Chess.com-style Coach Explanation Card + Retry Mistake
+                    // Coach Explanation Card
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: (ply?.type.color ?? Theme.of(context).colorScheme.primary).withValues(alpha: 0.12),
                         border: Border.all(
-                          color: (ply?.type.color ?? Theme.of(context).colorScheme.primary).withValues(alpha: 0.45),
+                          color: (ply?.type.color ?? Theme.of(context).colorScheme.primary).withValues(alpha: 0.48),
                         ),
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -921,8 +1067,20 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                           Row(
                             children: [
                               if (ply != null) ...[
-                                Icon(ply.type.icon, color: ply.type.color, size: 19),
-                                const SizedBox(width: 6),
+                                Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: ply.type.color,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.white, width: 1.6),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: ply.type.isBook
+                                      ? const Icon(Icons.menu_book_rounded, size: 12.5, color: Colors.white)
+                                      : Text(ply.type.symbol, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900)),
+                                ),
+                                const SizedBox(width: 8),
                                 Text(
                                   '${(ply.plyIndex ~/ 2) + 1}${ply.plyIndex.isEven ? "." : "..."} ${ply.san} · ${ply.type.label}',
                                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: ply.type.color),
@@ -939,7 +1097,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 5),
                           Text(
                             _retryFeedback.isNotEmpty
                                 ? _retryFeedback
@@ -988,7 +1146,66 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                       ),
                     ),
 
-                    // Key Moments Strip
+                    // Compact 11-Type Summary Table (White vs Black)
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        children: [
+                          for (final t in ReviewMoveType.values)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 30,
+                                    child: Text(
+                                      '${_countType(Side.white, t)}',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: t.color),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Container(
+                                          width: 18,
+                                          height: 18,
+                                          decoration: BoxDecoration(
+                                            color: t.color,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(color: Colors.white, width: 1.2),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: t.isBook
+                                              ? const Icon(Icons.menu_book_rounded, size: 10, color: Colors.white)
+                                              : Text(t.symbol, style: const TextStyle(color: Colors.white, fontSize: 7.5, fontWeight: FontWeight.bold)),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(t.label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 30,
+                                    child: Text(
+                                      '${_countType(Side.black, t)}',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: t.color),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+
                     if (keyMoments.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       const Text('Key Moments', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
@@ -1005,7 +1222,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                                   avatar: CircleAvatar(
                                     radius: 9,
                                     backgroundColor: km.type.color,
-                                    child: Text(km.type.symbol, style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold)),
+                                    child: Text(km.type.symbol, style: const TextStyle(color: Colors.white, fontSize: 7.5, fontWeight: FontWeight.bold)),
                                   ),
                                   label: Text('${(km.plyIndex ~/ 2) + 1}${km.plyIndex.isEven ? "." : "..."} ${km.san}', style: const TextStyle(fontSize: 11.5)),
                                   onPressed: () => _goTo(km.plyIndex),
@@ -1016,7 +1233,6 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                       ),
                     ],
 
-                    // Tappable Full Move List
                     const SizedBox(height: 12),
                     const Text('All Moves (tap any move to jump)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
@@ -1034,9 +1250,7 @@ class _ChessReviewBoardScreenState extends ConsumerState<ChessReviewBoardScreen>
                                 color: _cursor == p.plyIndex
                                     ? p.type.color.withValues(alpha: 0.28)
                                     : p.type.color.withValues(alpha: 0.10),
-                                border: Border.all(
-                                  color: _cursor == p.plyIndex ? p.type.color : Colors.transparent,
-                                ),
+                                border: Border.all(color: _cursor == p.plyIndex ? p.type.color : Colors.transparent),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(

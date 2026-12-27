@@ -54,6 +54,7 @@ enum _BotLevel {
 enum _MoveQuality {
   brilliant('Brilliant', '!!', Color(0xFF1BADA6)),
   great('Great', '!', Color(0xFF5B8BBF)),
+  tricky('Tricky', '!?', Color(0xFF9B51E0)),
   book('Book', 'B', Color(0xFFA88865)),
   best('Best', '★', Color(0xFF629924)),
   good('Good', '✓', Color(0xFF81B64C)),
@@ -691,6 +692,17 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
     if (dropCp <= 18 && isTopMove && (after.isCheck || victim != null)) {
       return _MoveQuality.great;
     }
+    final movedNow = after.board.pieceAt(move.to);
+    final createsThreat = movedNow != null &&
+        movedNow.role != Role.pawn &&
+        (after.isCheck ||
+            attacks(movedNow, move.to, after.board.occupied).squares.any((sq) {
+              final t = after.board.pieceAt(sq);
+              return t != null && t.color == before.turn.opposite && _roleValue(t.role) >= 320;
+            }));
+    if (!isBook && !isTopMove && dropCp >= 30 && dropCp <= 130 && createsThreat) {
+      return _MoveQuality.tricky;
+    }
     if (dropCp <= 20 && isTopMove) return _MoveQuality.best;
     if (dropCp <= 55) return _MoveQuality.good;
     if (dropCp <= 120) return _MoveQuality.inaccuracy;
@@ -794,6 +806,9 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
       return 'Great move! $san spots a sharp advantage at the exact right moment.';
     }
 
+    if (quality == _MoveQuality.tricky) {
+      return 'Tricky move! $san creates a nasty practical threat that is tough to meet over the board.';
+    }
     // 3. Book Opening Move
     if (quality == _MoveQuality.book) {
       final styleNote = _openingLabel != 'Starting position' ? ' in $_openingLabel' : '';
@@ -1192,6 +1207,16 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
       shapes.add(Arrow(color: ShapeColor.green.color, orig: _hintMove!.from, dest: _hintMove!.to));
       return shapes;
     }
+    // Chessbook / Lotus Chess style: show green arrow for top book move when Opening Guide is on!
+    if (_openingGuide && _pos.turn == _orientation) {
+      final branches = _filteredBookBranches();
+      if (branches.isNotEmpty) {
+        final topBook = _pos.parseSan(branches.first.san);
+        if (topBook is NormalMove) {
+          shapes.add(Arrow(color: ShapeColor.green.color, orig: topBook.from, dest: topBook.to));
+        }
+      }
+    }
     shapes.addAll(_controlShapes);
     return shapes;
   }
@@ -1438,12 +1463,27 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
-                          color: _lastQuality!.color.withValues(alpha: 0.2),
+                          color: _lastQuality!.color,
                           borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white, width: 1.4),
                         ),
-                        child: Text(
-                          '${_lastQuality!.symbol} ${_lastQuality!.label}',
-                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: _lastQuality!.color),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_lastQuality == _MoveQuality.book) ...[
+                              const Icon(Icons.menu_book_rounded, size: 11.5, color: Colors.white),
+                              const SizedBox(width: 3),
+                            ] else ...[
+                              Text(
+                                '${_lastQuality!.symbol} ',
+                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white),
+                              ),
+                            ],
+                            Text(
+                              _lastQuality!.label,
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white),
+                            ),
+                          ],
                         ),
                       ),
                     ],

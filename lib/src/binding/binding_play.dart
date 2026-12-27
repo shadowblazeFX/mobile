@@ -23,18 +23,24 @@ class PlayLichessBinding() extends LichessBindingBase {
     final options = kDebugMode
         ? firebase_dev.DefaultFirebaseOptions.currentPlatform
         : DefaultFirebaseOptions.currentPlatform;
-    await Firebase.initializeApp(options: options);
+    try {
+      await Firebase.initializeApp(options: options);
 
-    if (kReleaseMode) {
-      FlutterError.onError = firebaseCrashlytics.recordFlutterFatalError;
-      PlatformDispatcher.instance.onError = (error, stack) {
-        if (kDebugMode) {
-          return false;
-        } else {
-          firebaseCrashlytics.recordError(error, stack);
-          return true;
-        }
-      };
+      if (kReleaseMode) {
+        FlutterError.onError = firebaseCrashlytics.recordFlutterFatalError;
+        PlatformDispatcher.instance.onError = (error, stack) {
+          if (kDebugMode) {
+            return false;
+          } else {
+            firebaseCrashlytics.recordError(error, stack);
+            return true;
+          }
+        };
+      }
+    } catch (e) {
+      // Standalone ChessMate package (com.shadowblazefx.chessmate) runs cleanly
+      // even when no matching google-services.json Firebase project is bundled.
+      debugPrint('ChessMate: skipping Firebase initialization ($e)');
     }
   }
 

@@ -77,34 +77,28 @@ class AllInOneStudioScreen extends StatelessWidget {
         const Color(0xFF629924),
         [
           _StudioItem(
-            Icons.account_tree_outlined,
-            'Opening Tree (White & Black)',
-            'e4/d4/Black defenses, variation counts & Coach practice',
+            Icons.menu_book_outlined,
+            'Opening Chapters & Connected Drills',
+            '5 chapters, mastery bars, Learn → Drill → Coach inside every line',
             () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 0)),
           ),
           _StudioItem(
-            Icons.route_outlined,
-            'Opening Roadmap (By Style)',
-            'Fried Liver, Najdorf, London & 26 lines: Demo -> Test -> Drill',
+            Icons.account_tree_outlined,
+            'Live Move Tree (Green Arrow)',
+            'Build lines on the board with green arrow hints & instant drills',
             () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 1)),
           ),
           _StudioItem(
             Icons.cloud_download_outlined,
-            'Game Review (Lichess & Chess.com)',
-            'Animated board review, accuracy %, retry mistakes',
+            'Game Review (11 Badges + Tricky)',
+            'Chess.com-style review with Brilliant, Great, Tricky (!?) & Book',
             () => Navigator.of(context).push(GameImportRoadmapScreen.buildRoute()),
           ),
           _StudioItem(
-            Icons.menu_book_outlined,
-            'All ECO Openings (3,600+ DB)',
-            'Search every official variation offline & drill it',
-            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 2)),
-          ),
-          _StudioItem(
             Icons.style_outlined,
-            'My Opening Drill Deck',
-            'Saved openings queued for step-by-step memorization',
-            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 3)),
+            'All ECO Openings & My Drill Deck',
+            '3,600+ verified lines offline + saved drills from games & tree',
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 2)),
           ),
           _StudioItem(
             Icons.library_books_outlined,
@@ -222,7 +216,7 @@ class AllInOneStudioScreen extends StatelessWidget {
     ];
 
     return PlatformScaffold(
-      appBar: PlatformAppBar(title: const Text('All-in-One Chess Studio')),
+      appBar: PlatformAppBar(title: const Text('ChessMate Studio')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
         children: [

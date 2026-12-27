@@ -7,8 +7,16 @@ plugins {
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
-    id("com.google.gms.google-services")
-    id("com.google.firebase.crashlytics")
+}
+
+// Standalone ChessMate installs independently alongside official Lichess.
+// Apply Firebase/Crashlytics plugins only when google-services.json matches this package ID.
+val googleServicesFile = file("google-services.json")
+val hasMatchingGoogleServices = googleServicesFile.exists() &&
+    googleServicesFile.readText().contains("\"com.shadowblazefx.chessmate\"")
+if (hasMatchingGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
 }
 
 val keystoreProperties = Properties()
@@ -36,7 +44,7 @@ android {
     defaultConfig {
         // Flag required by flutter_local_notifications package
         multiDexEnabled = true
-        applicationId = "org.lichess.mobileV2"
+        applicationId = "com.shadowblazefx.chessmate"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
