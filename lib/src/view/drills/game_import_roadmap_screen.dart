@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:lichess_mobile/src/service/opening_service.dart';
 import 'package:lichess_mobile/src/utils/navigation.dart';
 import 'package:lichess_mobile/src/utils/studio_store.dart';
+import 'package:lichess_mobile/src/view/drills/chess_review_board_screen.dart';
 import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
 import 'package:lichess_mobile/src/view/drills/opening_roadmap_screen.dart';
 import 'package:lichess_mobile/src/widgets/platform.dart';
@@ -514,7 +515,7 @@ class _GameImportRoadmapScreenState extends ConsumerState<GameImportRoadmapScree
   Widget build(BuildContext context) {
     return PlatformScaffold(
       appBar: PlatformAppBar(
-        title: const Text('Import Games & Build Roadmap'),
+        title: const Text('Fetch Games & Review'),
         actions: [
           IconButton(
             tooltip: 'Open Opening Roadmap & Deck',
@@ -752,14 +753,32 @@ class _GameImportRoadmapScreenState extends ConsumerState<GameImportRoadmapScree
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                   ),
                   subtitle: Text('${g.openingName} · ${g.speed} · ${g.sanMoves.length} plies', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: FilledButton.tonal(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        ChessReviewBoardScreen.buildRoute(
+                          whiteName: g.white,
+                          blackName: g.black,
+                          resultLabel: g.result == 'win' ? 'Win' : (g.result == 'loss' ? 'Loss' : 'Draw'),
+                          openingName: g.eco.isNotEmpty ? '${g.eco} · ${g.openingName}' : g.openingName,
+                          userSide: g.userSide,
+                          sanMoves: g.sanMoves,
+                          platformLabel: g.platform,
+                        ),
+                      );
+                    },
+                    child: const Text('Review', style: TextStyle(fontSize: 12)),
+                  ),
                   onTap: () {
                     Navigator.of(context).push(
-                      CoachModeScreen.buildRoute(
-                        initialMoves: g.sanMoves.take(6).toList(),
-                        initialSide: g.userSide,
-                        focusOpeningTitle: g.openingName,
-                        enableOpeningGuide: true,
+                      ChessReviewBoardScreen.buildRoute(
+                        whiteName: g.white,
+                        blackName: g.black,
+                        resultLabel: g.result == 'win' ? 'Win' : (g.result == 'loss' ? 'Loss' : 'Draw'),
+                        openingName: g.eco.isNotEmpty ? '${g.eco} · ${g.openingName}' : g.openingName,
+                        userSide: g.userSide,
+                        sanMoves: g.sanMoves,
+                        platformLabel: g.platform,
                       ),
                     );
                   },

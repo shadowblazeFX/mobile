@@ -90,8 +90,8 @@ class AllInOneStudioScreen extends StatelessWidget {
           ),
           _StudioItem(
             Icons.cloud_download_outlined,
-            'Import Lichess / Chess.com Games',
-            'Analyze opening mistakes & build your personal roadmap',
+            'Game Review (Lichess & Chess.com)',
+            'Animated board review, accuracy %, retry mistakes',
             () => Navigator.of(context).push(GameImportRoadmapScreen.buildRoute()),
           ),
           _StudioItem(
@@ -178,8 +178,8 @@ class AllInOneStudioScreen extends StatelessWidget {
         [
           _StudioItem(
             Icons.video_library_outlined,
-            'In-App Video Library',
-            'Verified video player without leaving the app',
+            'In-App Video Library (32+ & Live)',
+            'Openings, tactics, endgames & speedruns — all in-app',
             () => Navigator.of(context).push(VideoLibraryScreen.buildRoute()),
           ),
           _StudioItem(

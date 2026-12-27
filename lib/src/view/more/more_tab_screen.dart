@@ -187,7 +187,7 @@ class const _Body() extends ConsumerWidget {
                 trailing: Theme.of(context).platform == TargetPlatform.iOS
                     ? const CupertinoListTileChevron()
                     : null,
-                title: const Text('Import Lichess / Chess.com Games'),
+                title: const Text('Game Review (Lichess & Chess.com)'),
                 onTap: () {
                   Navigator.of(context).pushHidingTabBar(GameImportRoadmapScreen.buildRoute());
                 },
@@ -217,7 +217,7 @@ class const _Body() extends ConsumerWidget {
                 trailing: Theme.of(context).platform == TargetPlatform.iOS
                     ? const CupertinoListTileChevron()
                     : null,
-                title: const Text('Video Library'),
+                title: const Text('Video Library (32+ In-App Lessons)'),
                 onTap: () {
                   Navigator.of(context).pushHidingTabBar(VideoLibraryScreen.buildRoute());
                 },

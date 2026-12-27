@@ -95,6 +95,15 @@ jobs:
       - name: Run code generation
         run: dart run build_runner build --delete-conflicting-outputs
 
+      - name: Restore persistent CI signing keystore (enables in-place APK updates)
+        id: cache-keystore
+        uses: actions/cache@v5
+        with:
+          path: |
+            android/app/ci-upload-keystore.jks
+            android/ci-key.properties
+          key: lichess-mobile-ci-signing-key-v1
+
       - name: Configure Android signing keystore
         id: signing
         working-directory: android
@@ -110,22 +119,28 @@ jobs:
             printf "storeFile=upload-keystore.jks\nkeyAlias=%s\nstorePassword=%s\nkeyPassword=%s\n" \
               "$KEYSTORE_KEY_ALIAS" "$KEYSTORE_STORE_PASSWORD" "$KEYSTORE_KEY_PASSWORD" > key.properties
             echo "mode=persistent" >> "$GITHUB_OUTPUT"
+          elif [ -f app/ci-upload-keystore.jks ] && [ -f ci-key.properties ]; then
+            echo "Reusing cached persistent CI signing keystore — seamless in-place APK updates enabled!"
+            cp app/ci-upload-keystore.jks app/upload-keystore.jks
+            cp ci-key.properties key.properties
+            echo "mode=cached-persistent" >> "$GITHUB_OUTPUT"
           else
-            echo "No signing secrets found; generating ephemeral release keystore for open-source build."
+            echo "Generating new persistent CI release keystore (stored in private GitHub Actions cache, NOT in Git)."
             TEMP_PASS=$(openssl rand -hex 16)
             keytool -genkeypair -v \
-              -keystore app/upload-keystore.jks \
+              -keystore app/ci-upload-keystore.jks \
               -alias release \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
               -storepass "$TEMP_PASS" \
               -keypass "$TEMP_PASS" \
-              -dname "CN=Lichess Mobile Custom, OU=Mobile, O=CustomBuild, L=Unknown, S=Unknown, C=US"
+              -dname "CN=Lichess Mobile Community, OU=Mobile, O=CommunityBuild, L=Unknown, S=Unknown, C=US"
             printf "storeFile=upload-keystore.jks\nkeyAlias=release\nstorePassword=%s\nkeyPassword=%s\n" \
-              "$TEMP_PASS" "$TEMP_PASS" > key.properties
-            echo "mode=ephemeral" >> "$GITHUB_OUTPUT"
-            echo "::warning::No persistent keystore secrets found; this APK uses a temporary signing key. Add PLAY_STORE_UPLOAD_KEY, KEYSTORE_KEY_ALIAS, KEYSTORE_STORE_PASSWORD, and KEYSTORE_KEY_PASSWORD in GitHub Secrets for seamless in-place updates."
+              "$TEMP_PASS" "$TEMP_PASS" > ci-key.properties
+            cp app/ci-upload-keystore.jks app/upload-keystore.jks
+            cp ci-key.properties key.properties
+            echo "mode=cached-persistent-created" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build universal release APK (connected to live lichess.org)
@@ -196,7 +211,7 @@ jobs:
             **Signing Mode:** `${{ steps.signing.outputs.mode }}`
 
             > **Updating from an older version?** Android requires every update APK to share the **same signing certificate**.
-            > - If this release shows `ephemeral` (no keystore secrets configured yet), uninstall the older APK once before installing this one.
+            > - If upgrading from `v0.33.5` or older (which used a one-time random key), uninstall once before installing `v0.33.6`. Starting with `v0.33.6`, the workflow caches one consistent signing certificate automatically so future APKs update in-place with one tap!
             > - For seamless one-tap in-place updates forever (without uninstalling or losing local data), add your keystore secrets once in GitHub Settings > Secrets and variables > Actions: `PLAY_STORE_UPLOAD_KEY` (base64 `.jks`), `KEYSTORE_KEY_ALIAS`, `KEYSTORE_STORE_PASSWORD`, and `KEYSTORE_KEY_PASSWORD`.
           files: |
             release-apks/*.apk

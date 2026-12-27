@@ -157,8 +157,8 @@ class const _Body() extends ConsumerWidget {
                   trailing: Theme.of(context).platform == TargetPlatform.iOS
                       ? const CupertinoListTileChevron()
                       : null,
-                  title: Text('Coach Mode (Dr. Wolf Style)', style: Styles.callout),
-                  subtitle: const Text('Auto-voice explanations, eval bar & live move review'),
+                  title: Text('Coach Mode (Offline Dr. Wolf)', style: Styles.callout),
+                  subtitle: const Text('Square control highlights, warm explanations & voice'),
                   onTap: () => Navigator.of(context).pushHidingTabBar(CoachModeScreen.buildRoute()),
                 ),
                 ListTile(
@@ -175,8 +175,8 @@ class const _Body() extends ConsumerWidget {
                   trailing: Theme.of(context).platform == TargetPlatform.iOS
                       ? const CupertinoListTileChevron()
                       : null,
-                  title: Text('Import Lichess / Chess.com Games', style: Styles.callout),
-                  subtitle: const Text('Analyze opening mistakes & build your personal roadmap'),
+                  title: Text('Review Games (Lichess & Chess.com)', style: Styles.callout),
+                  subtitle: const Text('Chess.com-style animated board review & roadmap'),
                   onTap: () => Navigator.of(context).pushHidingTabBar(GameImportRoadmapScreen.buildRoute()),
                 ),
                 ListTile(

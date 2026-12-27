@@ -21,6 +21,8 @@ class StudioStore {
   static const String _kReviewMoveBadges = 'studio_review_move_badges_v1';
   static const String _kOpeningProgress = 'studio_opening_progress_v1';
   static const String _kExternalUserPrefix = 'studio_ext_user_';
+  static const String _kWatchedVideos = 'studio_watched_videos_v1';
+  static const String _kCoachSpeakOpponent = 'studio_coach_speak_opp_v1';
 
   static Future<List<String>> getMasteredDrills() async {
     final p = await SharedPreferences.getInstance();
@@ -241,6 +243,29 @@ class StudioStore {
   static Future<String> getExternalUsername(String platform) async {
     final p = await SharedPreferences.getInstance();
     return p.getString('$_kExternalUserPrefix$platform') ?? '';
+  }
+
+  static Future<bool> getCoachSpeakOpponent() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getBool(_kCoachSpeakOpponent) ?? false; // Voice only explains YOUR move by default!
+  }
+
+  static Future<void> setCoachSpeakOpponent(bool v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kCoachSpeakOpponent, v);
+  }
+
+  static Future<List<String>> getWatchedVideos() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getStringList(_kWatchedVideos) ?? <String>[];
+  }
+
+  static Future<List<String>> markVideoWatched(String id) async {
+    final p = await SharedPreferences.getInstance();
+    final set = (p.getStringList(_kWatchedVideos) ?? <String>[]).toSet()..add(id);
+    final next = set.toList();
+    await p.setStringList(_kWatchedVideos, next);
+    return next;
   }
 
   static Future<void> setExternalUsername(String platform, String username) async {

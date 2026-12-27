@@ -173,7 +173,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
 
     return PlatformScaffold(
       appBar: PlatformAppBar(
-        title: const Text('Opening Tree & Roadmap'),
+        title: const Text('Easy Opening Guide'),
         actions: [
           IconButton(
             tooltip: 'Fetch Lichess / Chess.com Games',
@@ -196,7 +196,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
             tabs: [
               const Tab(icon: Icon(Icons.account_tree_outlined, size: 18), text: 'Tree'),
               const Tab(icon: Icon(Icons.route_outlined, size: 18), text: 'Roadmap'),
-              const Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'ECO DB'),
+              const Tab(icon: Icon(Icons.search_outlined, size: 18), text: 'Explore'),
               Tab(icon: const Icon(Icons.bookmark_added_outlined, size: 18), text: 'Deck (${_deck.length})'),
             ],
           ),
@@ -214,7 +214,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
                   padding: const EdgeInsets.all(14),
                   children: [
                     Text(
-                      'Step 1: Choose Your Playing Style',
+                      'Step 1: Pick a Style (Beginner-Friendly!)',
                       style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
@@ -852,6 +852,38 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen> {
                     child: Text(_message, style: const TextStyle(fontSize: 13.5, height: 1.4)),
                   ),
                 ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Wrap(
+                    spacing: 5,
+                    runSpacing: 5,
+                    children: [
+                      for (int i = 0; i < op.line.length; i++)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: _stage == 0 ? () => _stepDemoTo(i + 1) : null,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: (_ply == i + 1
+                                      ? const Color(0xFF629924)
+                                      : Theme.of(context).colorScheme.surfaceContainerHigh)
+                                  .withValues(alpha: _ply == i + 1 ? 0.28 : 0.9),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${i.isEven ? "${(i ~/ 2) + 1}. " : ""}${op.line[i]}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: _ply == i + 1 ? FontWeight.w800 : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -866,12 +898,20 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen> {
                           onPressed: _toggleDemoAutoPlay,
                         ),
                         OutlinedButton(
+                          onPressed: _ply > 0 ? () => _stepDemoTo(0) : null,
+                          child: const Text('|< Start'),
+                        ),
+                        OutlinedButton(
                           onPressed: _ply > 0 ? () => _stepDemoTo(_ply - 1) : null,
-                          child: const Text('Prev'),
+                          child: const Text('< Prev'),
                         ),
                         OutlinedButton(
                           onPressed: _ply < op.line.length ? () => _stepDemoTo(_ply + 1) : null,
-                          child: const Text('Next'),
+                          child: const Text('Next >'),
+                        ),
+                        OutlinedButton(
+                          onPressed: _ply < op.line.length ? () => _stepDemoTo(op.line.length) : null,
+                          child: const Text('End >|'),
                         ),
                         FilledButton.tonalIcon(
                           icon: const Icon(Icons.quiz_outlined, size: 18),
@@ -1271,7 +1311,7 @@ class _OpeningTreeTabState extends ConsumerState<_OpeningTreeTab> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '$_totalVariations variations / problems to face',
+                        '$_totalVariations lines you may face next',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF629924)),
                       ),
                       if (cleanCount > 0 || mistakeCount > 0) ...[

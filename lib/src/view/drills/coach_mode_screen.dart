@@ -169,6 +169,9 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
   _BotLevel _level = _BotLevel.club;
 
   bool _autoVoice = true;
+  bool _speakOpponent = false;
+  int? _reviewCursor; // null = live game, 0..history.length-1 = inspecting previous move
+  Set<Shape> _controlShapes = const {};
   bool _showEvalBar = true;
   bool _showLiveReview = true;
   bool _openingGuide = true;
@@ -254,6 +257,7 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
   Future<void> _loadPrefs() async {
     final styleId = await StudioStore.getCoachStyle();
     final autoVoice = await StudioStore.getCoachAutoVoice();
+    final speakOpp = await StudioStore.getCoachSpeakOpponent();
     final evalBar = await StudioStore.getCoachShowEvalBar();
     final liveReview = await StudioStore.getCoachShowLiveReview();
     final openingGuide = widget.enableOpeningGuide ?? await StudioStore.getCoachOpeningGuide();
@@ -261,6 +265,7 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
     setState(() {
       _persona = _CoachPersona.fromId(styleId);
       _autoVoice = autoVoice;
+      _speakOpponent = speakOpp;
       _showEvalBar = evalBar;
       _showLiveReview = liveReview;
       _openingGuide = openingGuide;
@@ -268,7 +273,10 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
     _refreshOpeningAndBook();
   }
 
+  bool get _isViewingPast => _reviewCursor != null && _reviewCursor! < _history.length - 1;
+
   bool get _canPlayerMove =>
+      !_isViewingPast &&
       !_pos.isGameOver &&
       !_thinking &&
       _pendingBlunder == null &&
@@ -276,15 +284,28 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
 
   GameData _makeGameData() {
     final prefs = ref.read(boardPreferencesProvider);
+    final Position shownPos;
+    final Move? shownLast;
+    if (_reviewCursor != null && _reviewCursor! >= 0 && _reviewCursor! < _history.length) {
+      final entry = _history[_reviewCursor!];
+      shownPos = entry.position.play(entry.move);
+      shownLast = entry.move;
+    } else if (_reviewCursor == -1) {
+      shownPos = Chess.initial;
+      shownLast = null;
+    } else {
+      shownPos = _pos;
+      shownLast = _lastMove;
+    }
     final side = _canPlayerMove
         ? (_playerSide == Side.white ? PlayerSide.white : PlayerSide.black)
         : PlayerSide.none;
     return buildGameData(
-      fen: _pos.fen,
+      fen: shownPos.fen,
       variant: Variant.standard,
-      position: _pos,
+      position: shownPos,
       playerSide: side,
-      lastMove: _lastMove,
+      lastMove: shownLast,
       castlingMethod: prefs.castlingMethod,
       boardHighlights: prefs.boardHighlights,
     );
@@ -426,13 +447,61 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
     return out;
   }
 
-  void _say(String text, {bool forceVoice = false, bool interrupt = false}) {
+  void _say(String text, {bool forceVoice = false, bool interrupt = false, bool speakVoice = true}) {
     if (!mounted) return;
     setState(() => _coachMessage = text);
-    if (forceVoice || _autoVoice) {
-      // interrupt: false queues speech smoothly so explanations never cut off mid-sentence!
+    if (forceVoice || (_autoVoice && speakVoice)) {
       VoiceCoach.speak(text, force: forceVoice, interrupt: interrupt);
     }
+  }
+
+  Set<Shape> _buildControlHighlights({
+    required Position before,
+    required Position after,
+    required NormalMove move,
+    required _MoveQuality quality,
+  }) {
+    final shapes = <Shape>{};
+    final movedNow = after.board.pieceAt(move.to);
+    final mySide = before.turn;
+    final oppSide = mySide.opposite;
+
+    if (quality == _MoveQuality.blunder || quality == _MoveQuality.mistake) {
+      shapes.add(Circle(color: quality.color, orig: move.to));
+      return shapes;
+    }
+
+    // Highlight squares this move now CONTROLS (green = center control, yellow = enemy target).
+    if (movedNow != null) {
+      int n = 0;
+      for (final sq in attacks(movedNow, move.to, after.board.occupied).squares) {
+        final target = after.board.pieceAt(sq);
+        final f = _fileOf(sq);
+        final r = _rankOf(sq);
+        if (target != null && target.color == oppSide) {
+          shapes.add(Circle(color: ShapeColor.yellow.color, orig: sq));
+          n++;
+        } else if (f >= 2 && f <= 5 && r >= 2 && r <= 5 && n < 3) {
+          shapes.add(Circle(color: ShapeColor.green.color, orig: sq));
+          n++;
+        }
+        if (n >= 4) break;
+      }
+    }
+
+    // Highlight a friendly piece rescued/defended by this move with a calm blue arrow.
+    for (final sq in Square.values) {
+      final ally = before.board.pieceAt(sq);
+      if (ally == null || ally.color != mySide || ally.role == Role.king || sq == move.from) continue;
+      final attackedBefore = _countAttackersOn(before, sq, oppSide) > 0;
+      final defendedBefore = _countAttackersOn(before, sq, mySide) > 0;
+      final defendedAfter = _countAttackersOn(after, sq, mySide) > 0;
+      if (attackedBefore && !defendedBefore && defendedAfter) {
+        shapes.add(Arrow(color: ShapeColor.blue.color, orig: move.to, dest: sq));
+        break;
+      }
+    }
+    return shapes;
   }
 
   // ---- Chess Engine & Tactical Reason Explainer (NO spoilers / NO next-move dump!) ----
@@ -696,12 +765,12 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
     if (quality == _MoveQuality.blunder || quality == _MoveQuality.mistake) {
       final dropText = (dropCp / 100.0).toStringAsFixed(1);
       if (movedNowAttacked && !movedNowDefended && mover != null && mover.role != Role.pawn) {
-        return '${quality.label}! $san leaves ${actor.toLowerCase()} ${_roleName(mover.role)} undefended on ${move.to.name}. Check piece safety before moving.';
+        return 'Gentle heads-up: $san leaves ${actor.toLowerCase()} ${_roleName(mover.role)} on ${move.to.name} without a defender. Take a look at the highlighted square.';
       }
       if (after.board.attacksTo(after.board.kingOf(mySide) ?? move.to, oppSide).squares.isNotEmpty) {
         return '${quality.label}! $san exposes the king to dangerous pressure.';
       }
-      return '${quality.label}! $san weakens the position by about $dropText pawns — something important is now loose or under-protected.';
+      return 'Careful — $san softens your grip slightly (about $dropText pawns). Let us keep your pieces working together.';
     }
 
     if (quality == _MoveQuality.inaccuracy) {
@@ -751,12 +820,12 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
       return 'Active move! $san puts fresh pressure on the $firstTargetDesc from a safe square.';
     }
     if (developed) {
-      return 'Good development! $san activates a minor piece toward the center.';
+      return 'Nice developing move! $san controls key highlighted center squares and prepares smooth play.';
     }
     if (mover?.role == Role.pawn && isCenter) {
       return '$san stakes out central space and opens useful diagonals.';
     }
-    return 'Solid move with $san — pieces stay coordinated and safe.';
+    return 'Steady play with $san — your pieces stay connected and the highlighted squares are under your control.';
   }
 
   // ---- Move Handling & Opponent Turn ----
@@ -845,7 +914,10 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
       ref.read(moveFeedbackServiceProvider).replayedMove(SanMove(san, move));
     }
     final evalNow = _evaluate(nextPos);
+    final cShapes = _buildControlHighlights(before: _pos, after: nextPos, move: move, quality: quality);
     setState(() {
+      _reviewCursor = null;
+      _controlShapes = isPlayer ? cShapes : const {};
       _history.add(
         _HistoryEntry(
           position: _pos,
@@ -872,7 +944,8 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
       StudioStore.recordOpeningPractice(_openingKey, struggled: _hadOpeningMistake);
     }
 
-    _say(reason, interrupt: false);
+    // By default, voice ONLY explains YOUR move — never talks over opponent turn!
+    _say(reason, interrupt: false, speakVoice: isPlayer || _speakOpponent);
     if (_checkGameOver()) return;
     if (isPlayer) {
       _scheduleBotMove();
@@ -1077,6 +1150,8 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
       _pendingBlunder = null;
       _thinking = false;
       _hadOpeningMistake = false;
+      _reviewCursor = null;
+      _controlShapes = const {};
       _history.clear();
       _sanLine.clear();
       _openingLabel = 'Starting position';
@@ -1115,7 +1190,9 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
     }
     if (_hintMove != null) {
       shapes.add(Arrow(color: ShapeColor.green.color, orig: _hintMove!.from, dest: _hintMove!.to));
+      return shapes;
     }
+    shapes.addAll(_controlShapes);
     return shapes;
   }
 
@@ -1144,6 +1221,16 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
                   await StudioStore.setCoachAutoVoice(v);
                   if (!v) VoiceCoach.stop();
                   if (mounted) setState(() => _autoVoice = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                title: const Text('Speak Opponent Moves Too'),
+                subtitle: const Text('Off by default so Coach only explains your moves'),
+                value: _speakOpponent,
+                onChanged: (v) async {
+                  await StudioStore.setCoachSpeakOpponent(v);
+                  if (mounted) setState(() => _speakOpponent = v);
                   setSheet(() {});
                 },
               ),
@@ -1553,7 +1640,85 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
                 ),
               ],
 
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
+              // Previous / Next / Start / Live Move Navigation!
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: 'First position',
+                    icon: const Icon(Icons.first_page_rounded, size: 20),
+                    onPressed: _history.isEmpty ? null : () {
+                      setState(() {
+                        _reviewCursor = -1;
+                        _controlShapes = const {};
+                        _coachMessage = 'Starting position. Tap Next or Live to walk forward.';
+                      });
+                      _syncBoard();
+                    },
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: 'Previous move',
+                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                    onPressed: _history.isEmpty || _reviewCursor == -1 ? null : () {
+                      final nextIdx = (_reviewCursor ?? (_history.length - 1)) - 1;
+                      setState(() {
+                        _reviewCursor = nextIdx.clamp(-1, _history.length - 1);
+                        _controlShapes = const {};
+                        if (_reviewCursor! >= 0) {
+                          final h = _history[_reviewCursor!];
+                          _coachMessage = h.reason;
+                          _evalWhiteCp = h.evalWhiteCp;
+                          _lastQuality = h.quality;
+                        } else {
+                          _coachMessage = 'Starting position.';
+                        }
+                      });
+                      _syncBoard();
+                    },
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: 'Next move',
+                    icon: const Icon(Icons.chevron_right_rounded, size: 22),
+                    onPressed: _history.isEmpty || _reviewCursor == null ? null : () {
+                      final nextIdx = _reviewCursor! + 1;
+                      setState(() {
+                        if (nextIdx >= _history.length - 1) {
+                          _reviewCursor = null;
+                          final h = _history.last;
+                          _coachMessage = h.reason;
+                          _evalWhiteCp = h.evalWhiteCp;
+                          _lastQuality = h.quality;
+                        } else {
+                          _reviewCursor = nextIdx;
+                          final h = _history[nextIdx];
+                          _coachMessage = h.reason;
+                          _evalWhiteCp = h.evalWhiteCp;
+                          _lastQuality = h.quality;
+                        }
+                      });
+                      _syncBoard();
+                    },
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: 'Back to live game',
+                    icon: const Icon(Icons.last_page_rounded, size: 20),
+                    onPressed: _reviewCursor == null ? null : () {
+                      setState(() {
+                        _reviewCursor = null;
+                        if (_history.isNotEmpty) {
+                          final h = _history.last;
+                          _coachMessage = h.reason;
+                          _evalWhiteCp = h.evalWhiteCp;
+                          _lastQuality = h.quality;
+                        }
+                      });
+                      _syncBoard();
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               // Primary Coaching Controls
               Row(
                 children: [
@@ -1610,19 +1775,31 @@ class _CoachModeScreenState extends ConsumerState<CoachModeScreen> {
                         runSpacing: 4,
                         children: [
                           for (int i = 0; i < _history.length; i++)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: (_showLiveReview ? _history[i].quality.color : Colors.grey)
-                                    .withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                '${i.isEven ? '${(i ~/ 2) + 1}. ' : ''}${_history[i].san}${_showLiveReview ? ' ${_history[i].quality.symbol}' : ''}',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: _showLiveReview ? _history[i].quality.color : null,
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () {
+                                setState(() {
+                                  _reviewCursor = (i == _history.length - 1) ? null : i;
+                                  _coachMessage = _history[i].reason;
+                                  _evalWhiteCp = _history[i].evalWhiteCp;
+                                  _lastQuality = _history[i].quality;
+                                });
+                                _syncBoard();
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (_showLiveReview ? _history[i].quality.color : Colors.grey)
+                                      .withValues(alpha: (_reviewCursor ?? _history.length - 1) == i ? 0.28 : 0.14),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${i.isEven ? '${(i ~/ 2) + 1}. ' : ''}${_history[i].san}${_showLiveReview ? ' ${_history[i].quality.symbol}' : ''}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _showLiveReview ? _history[i].quality.color : null,
+                                  ),
                                 ),
                               ),
                             ),
