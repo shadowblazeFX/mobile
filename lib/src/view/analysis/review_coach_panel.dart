@@ -3,9 +3,11 @@ import 'package:lichess_mobile/src/model/analysis/move_classification.dart';
 import 'package:lichess_mobile/src/model/game/player.dart';
 import 'package:lichess_mobile/src/utils/studio_store.dart';
 import 'package:lichess_mobile/src/utils/voice_coach.dart';
+import 'package:lichess_mobile/src/view/more/all_in_one_tools_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Chess.com-style Review & Voice Coach panel rendered beneath Lichess's GameSummaryTable.
+/// Appends Chess.com-style 10-type classification guide & Professional Voice Coach summary
+/// cleanly beneath Lichess's official GameSummaryTable without altering official widgets.
 class ReviewCoachPanel extends StatefulWidget {
   const ReviewCoachPanel({
     required this.playersAnalysis,
@@ -22,19 +24,52 @@ class ReviewCoachPanel extends StatefulWidget {
 
 class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
   bool _speaking = false;
-  double _rate = 1.0;
   bool _saved = false;
+  double _rate = 1.0;
+  String _engineLabel = 'Auto HD Neural Voice';
+  String _error = '';
 
   @override
   void initState() {
     super.initState();
-    VoiceCoach.getRate().then((r) {
-      if (mounted) setState(() => _rate = r);
-    });
+    _refreshVoiceMeta();
+    VoiceCoach.setListeners(
+      onStart: () {
+        if (mounted) {
+          setState(() {
+            _speaking = true;
+            _error = '';
+          });
+        }
+      },
+      onDone: () {
+        if (mounted) setState(() => _speaking = false);
+      },
+      onError: (msg) {
+        if (mounted) {
+          setState(() {
+            _speaking = false;
+            _error = msg;
+          });
+        }
+      },
+    );
+  }
+
+  Future<void> _refreshVoiceMeta() async {
+    final r = await VoiceCoach.getRate();
+    final label = await VoiceCoach.activeEngineLabel();
+    if (mounted) {
+      setState(() {
+        _rate = r;
+        _engineLabel = label;
+      });
+    }
   }
 
   @override
   void dispose() {
+    VoiceCoach.clearListeners();
     VoiceCoach.stop();
     super.dispose();
   }
@@ -44,8 +79,7 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
     final b = widget.playersAnalysis.black;
     final whiteName = widget.pgnHeaders.get('White') ?? 'White';
     final blackName = widget.pgnHeaders.get('Black') ?? 'Black';
-    final result = widget.pgnHeaders.get('Result') ?? '*';
-
+    final result = widget.pgnHeaders.get('Result') ?? '';
     final parts = <String>[
       'Game review complete. Result: $result.',
       if (w.accuracy != null && b.accuracy != null)
@@ -53,7 +87,6 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
       '$whiteName had ${w.blunders} blunders, ${w.mistakes} mistakes, and ${w.inaccuracies} inaccuracies.',
       '$blackName had ${b.blunders} blunders, ${b.mistakes} mistakes, and ${b.inaccuracies} inaccuracies.',
     ];
-
     if (w.phases?.opening != null && b.phases?.opening != null) {
       parts.add(
         'Opening accuracy: $whiteName ${w.phases!.opening} percent versus $blackName ${b.phases!.opening} percent.',
@@ -64,11 +97,10 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
         'Endgame accuracy: $whiteName ${w.phases!.endgame} percent versus $blackName ${b.phases!.endgame} percent.',
       );
     }
-
     if (w.blunders + b.blunders == 0) {
       parts.add('Very clean game with zero blunders from either side.');
     } else {
-      parts.add('Review the critical mistakes in your Blunder Notebook to sharpen tactical accuracy.');
+      parts.add('Save this game to your Blunder Notebook to sharpen tactical accuracy.');
     }
     return parts.join(' ');
   }
@@ -79,8 +111,11 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
       if (mounted) setState(() => _speaking = false);
       return;
     }
-    setState(() => _speaking = true);
-    await VoiceCoach.speak(_buildCoachReport(), rate: _rate);
+    setState(() {
+      _speaking = true;
+      _error = '';
+    });
+    await VoiceCoach.speak(_buildCoachReport(), rate: _rate, force: true);
   }
 
   Future<void> _saveToNotebook() async {
@@ -110,7 +145,6 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
     final theme = Theme.of(context);
     final w = widget.playersAnalysis.white;
     final b = widget.playersAnalysis.black;
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       child: Column(
@@ -131,13 +165,57 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
                     const Icon(Icons.record_voice_over_outlined, size: 20, color: Color(0xFF3692E7)),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        'Voice Coach Review',
-                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Professional Voice Coach',
+                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            _engineLabel,
+                            style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        ],
                       ),
                     ),
+                    IconButton(
+                      tooltip: 'Voice Studio Settings',
+                      icon: const Icon(Icons.tune_rounded, size: 20),
+                      onPressed: () {
+                        Navigator.of(context)
+                            .push(VoiceCoachSettingsScreen.buildRoute())
+                            .then((_) => _refreshVoiceMeta());
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _buildCoachReport(),
+                  style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
+                ),
+                if (_error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      _error,
+                      style: const TextStyle(fontSize: 11.5, color: Color(0xFFCA3431)),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _toggleSpeak,
+                      icon: Icon(_speaking ? Icons.stop_rounded : Icons.volume_up_rounded, size: 18),
+                      label: Text(_speaking ? 'Stop Coach' : 'Listen to Coach'),
+                    ),
                     DropdownButton<double>(
-                      value: _rate,
+                      value: const [0.85, 1.0, 1.2, 1.4].contains(_rate) ? _rate : 1.0,
                       underline: const SizedBox.shrink(),
                       isDense: true,
                       items: const [
@@ -151,23 +229,6 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
                         setState(() => _rate = v);
                         await VoiceCoach.setRate(v);
                       },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _buildCoachReport(),
-                  style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _toggleSpeak,
-                      icon: Icon(_speaking ? Icons.stop_rounded : Icons.volume_up_rounded, size: 18),
-                      label: Text(_speaking ? 'Stop Coach' : 'Listen to Coach'),
                     ),
                     OutlinedButton.icon(
                       onPressed: _saved ? null : _saveToNotebook,
@@ -246,14 +307,22 @@ class _ErrorRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 36,
-            child: Text('$whiteCount', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+            child: Text(
+              '$whiteCount',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.bold, color: color),
+            ),
           ),
           Expanded(
             child: Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
           ),
           SizedBox(
             width: 36,
-            child: Text('$blackCount', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+            child: Text(
+              '$blackCount',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.bold, color: color),
+            ),
           ),
         ],
       ),
