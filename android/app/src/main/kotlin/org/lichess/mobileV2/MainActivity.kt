@@ -4,29 +4,66 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Rect
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
-import java.util.Locale
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import android.util.Base64
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.Executors
 
-class MainActivity: FlutterActivity() {
+class MainActivity : FlutterActivity() {
   private val GESTURES_CHANNEL = "mobile.lichess.org/gestures_exclusion"
   private val SYSTEM_CHANNEL = "mobile.lichess.org/system"
   private val SHARE_CHANNEL = "mobile.lichess.org/share"
   private val SHARE_EVENTS_CHANNEL = "mobile.lichess.org/share/events"
   private val TTS_CHANNEL = "mobile.lichess.org/tts"
-  private var tts: TextToSpeech? = null
+  private val WEBVIEW_VIEW_TYPE = "mobile.lichess.org/in_app_webview"
 
-  // PGN the app was cold-started with, served once via the `getInitialPgn` method
-  // call. Also holds a PGN shared while running if Flutter isn't listening yet.
+  private var tts: TextToSpeech? = null
+  private var ttsChannel: MethodChannel? = null
+  private var mediaPlayer: MediaPlayer? = null
+  private val executor = Executors.newSingleThreadExecutor()
+
+  // Fullscreen HTML5 / YouTube video overlay state
+  private var customVideoView: View? = null
+  private var customVideoCallback: WebChromeClient.CustomViewCallback? = null
+
   private var initialPgn: String? = null
   private var shareEventSink: EventChannel.EventSink? = null
 
@@ -36,16 +73,59 @@ class MainActivity: FlutterActivity() {
     super.onCreate(savedInstanceState)
   }
 
-  // Deep links (study/broadcast/puzzle/share/open-web, etc.) delivered while the app is already
-  // running arrive here. Flutter's default handling leaves getIntent() pointing at the stale launch
-  // intent, so app_links would read the wrong URI; setIntent() updates the activity's current intent
-  // to the freshly received one so app_links surfaces it correctly. (OAuth callbacks no longer pass
-  // through here — flutter_appauth captures them in its own RedirectUriReceiverActivity.)
   override fun onDestroy() {
-    tts?.stop()
+    stopAllSpeech()
     tts?.shutdown()
     tts = null
+    executor.shutdownNow()
+    hideFullscreenVideo()
     super.onDestroy()
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onBackPressed() {
+    if (customVideoView != null) {
+      hideFullscreenVideo()
+      return
+    }
+    super.onBackPressed()
+  }
+
+  fun showFullscreenVideo(view: View, callback: WebChromeClient.CustomViewCallback) {
+    if (customVideoView != null) {
+      callback.onCustomViewHidden()
+      return
+    }
+    customVideoView = view
+    customVideoCallback = callback
+    val decor = window.decorView as FrameLayout
+    val container = FrameLayout(this).apply {
+      setBackgroundColor(Color.BLACK)
+      addView(
+        view,
+        FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        ),
+      )
+    }
+    decor.addView(
+      container,
+      FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      ),
+    )
+    customVideoView = container
+  }
+
+  fun hideFullscreenVideo() {
+    val view = customVideoView ?: return
+    val decor = window.decorView as FrameLayout
+    decor.removeView(view)
+    customVideoView = null
+    customVideoCallback?.onCustomViewHidden()
+    customVideoCallback = null
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -57,13 +137,10 @@ class MainActivity: FlutterActivity() {
     }
   }
 
-  // Reads the text of a shared/opened PGN file or shared plain text.
   private fun readPgnFromIntent(intent: Intent?): String? {
     if (intent?.action == Intent.ACTION_SEND) {
       val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-      if (!text.isNullOrBlank()) {
-        return text
-      }
+      if (!text.isNullOrBlank()) return text
     }
     val uri: Uri? = when (intent?.action) {
       Intent.ACTION_VIEW -> intent.data
@@ -85,35 +162,322 @@ class MainActivity: FlutterActivity() {
     }
   }
 
-  override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-    super.configureFlutterEngine(flutterEngine)
-    tts = TextToSpeech(this) { status ->
-      if (status == TextToSpeech.SUCCESS) {
-        tts?.language = Locale.US
+  private fun stopAllSpeech() {
+    try {
+      mediaPlayer?.stop()
+    } catch (_: Exception) {}
+    try {
+      mediaPlayer?.release()
+    } catch (_: Exception) {}
+    mediaPlayer = null
+    try {
+      tts?.stop()
+    } catch (_: Exception) {}
+  }
+
+  private fun pickBestVoice(preferredName: String?): Voice? {
+    val voices = try {
+      tts?.voices?.toList() ?: emptyList()
+    } catch (_: Exception) {
+      emptyList()
+    }
+    if (voices.isEmpty()) return null
+    if (!preferredName.isNullOrBlank()) {
+      voices.firstOrNull { it.name == preferredName }?.let { return it }
+    }
+    val english = voices.filter { v ->
+      v.locale.language.equals("en", ignoreCase = true) &&
+        !(v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) ?: false)
+    }
+    if (english.isEmpty()) return null
+    // Prefer cloud/network HD neural voices over basic offline robotic voices
+    return english.sortedWith(
+      compareByDescending<Voice> { it.isNetworkConnectionRequired }
+        .thenByDescending { it.quality }
+        .thenByDescending { it.name.contains("tpf", true) || it.name.contains("iom", true) || it.name.contains("tpd", true) }
+        .thenByDescending { it.locale.country.equals("US", ignoreCase = true) },
+    ).firstOrNull()
+  }
+
+  private fun listRankedVoices(): List<Map<String, Any>> {
+    val voices = try {
+      tts?.voices?.toList() ?: emptyList()
+    } catch (_: Exception) {
+      emptyList()
+    }
+    return voices
+      .filter { v ->
+        v.locale.language.equals("en", ignoreCase = true) &&
+          !(v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) ?: false)
+      }
+      .sortedWith(
+        compareByDescending<Voice> { it.isNetworkConnectionRequired }
+          .thenByDescending { it.quality }
+          .thenBy { it.name },
+      )
+      .take(40)
+      .map { v ->
+        val qualityLabel = when {
+          v.quality >= Voice.QUALITY_VERY_HIGH -> "Studio HD"
+          v.quality >= Voice.QUALITY_HIGH -> "High Quality"
+          else -> "Standard"
+        }
+        val kind = if (v.isNetworkConnectionRequired) "Neural Cloud" else "Device"
+        mapOf(
+          "name" to v.name,
+          "locale" to "${v.locale.language}-${v.locale.country}",
+          "quality" to v.quality,
+          "isNetwork" to v.isNetworkConnectionRequired,
+          "label" to "${v.locale.country.ifBlank { "EN" }} · $kind · $qualityLabel (${v.name.takeLast(12)})",
+        )
+      }
+  }
+
+  private fun emitTtsEvent(method: String, args: Any? = null) {
+    runOnUiThread {
+      try {
+        ttsChannel?.invokeMethod(method, args)
+      } catch (_: Exception) {}
+    }
+  }
+
+  private fun synthesizeAndPlayCloud(
+    text: String,
+    voice: String,
+    rate: Float,
+    apiKey: String,
+    endpoint: String,
+  ) {
+    executor.execute {
+      try {
+        val hashInput = "$endpoint|$voice|$text"
+        val digest = MessageDigest.getInstance("SHA-256").digest(hashInput.toByteArray())
+        val cacheName = "studio_coach_" + digest.take(12).joinToString("") { "%02x".format(it) } + ".wav"
+        val cacheFile = File(cacheDir, cacheName)
+
+        if (!cacheFile.exists() || cacheFile.length() < 128) {
+          val targetUrl = if (endpoint.isNotBlank()) {
+            URL(endpoint)
+          } else {
+            URL("https://generativelanguage.googleapis.com/v1beta/interactions")
+          }
+          val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 30000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            if (endpoint.isBlank() && apiKey.isNotBlank()) {
+              setRequestProperty("x-goog-api-key", apiKey)
+            }
+          }
+
+          val body = if (endpoint.isNotBlank()) {
+            JSONObject().apply {
+              put("text", text)
+              put("voice", voice)
+              put("style", "Warm, articulate, confident grandmaster chess coach giving clear game commentary")
+            }.toString()
+          } else {
+            JSONObject().apply {
+              put("model", "gemini-3.8-flash-lite-tts")
+              put(
+                "input",
+                JSONArray().put(
+                  JSONObject().apply {
+                    put("type", "text")
+                    put("text", text)
+                    put(
+                      "annotations",
+                      JSONArray().put(
+                        JSONObject().apply {
+                          put("type", "speech_metadata")
+                          put("style", "Warm, articulate, confident grandmaster chess coach giving clear game commentary")
+                        },
+                      ),
+                    )
+                  },
+                ),
+              )
+              put("response_format", JSONObject().apply { put("type", "audio") })
+              put(
+                "generation_config",
+                JSONObject().apply {
+                  put(
+                    "speech_config",
+                    JSONArray().put(
+                      JSONObject().apply {
+                        put("language", "en-US")
+                        put("voice", voice)
+                      },
+                    ),
+                  )
+                },
+              )
+              put("store", false)
+            }.toString()
+          }
+
+          OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(body)
+          }
+
+          val status = conn.responseCode
+          val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+          val responseText = stream?.bufferedReader()?.use { it.readText() } ?: ""
+          conn.disconnect()
+
+          if (status !in 200..299) {
+            emitTtsEvent("onSpeechError", "Studio Voice HTTP $status — check your voice endpoint or API key in Voice Coach Settings.")
+            return@execute
+          }
+
+          val json = JSONObject(responseText)
+          val base64Audio = if (json.has("audioBase64")) {
+            json.optString("audioBase64")
+          } else {
+            json.optJSONObject("output_audio")?.optString("data") ?: ""
+          }
+          if (base64Audio.isBlank()) {
+            emitTtsEvent("onSpeechError", "Studio Voice returned empty audio.")
+            return@execute
+          }
+
+          val bytes = Base64.decode(base64Audio, Base64.DEFAULT)
+          cacheFile.writeBytes(bytes)
+        }
+
+        runOnUiThread {
+          try {
+            stopAllSpeech()
+            val player = MediaPlayer().apply {
+              setAudioAttributes(
+                AudioAttributes.Builder()
+                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                  .build(),
+              )
+              setDataSource(cacheFile.absolutePath)
+              setOnPreparedListener { mp ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                  try {
+                    mp.playbackParams = PlaybackParams().setSpeed(rate.coerceIn(0.75f, 1.5f))
+                  } catch (_: Exception) {}
+                }
+                emitTtsEvent("onSpeechStart")
+                mp.start()
+              }
+              setOnCompletionListener {
+                emitTtsEvent("onSpeechDone")
+              }
+              setOnErrorListener { _, _, _ ->
+                emitTtsEvent("onSpeechError", "Audio playback failed.")
+                true
+              }
+              prepareAsync()
+            }
+            mediaPlayer = player
+          } catch (e: Exception) {
+            emitTtsEvent("onSpeechError", "Playback error: ${e.message}")
+          }
+        }
+      } catch (e: Exception) {
+        emitTtsEvent("onSpeechError", "Studio Voice failed: ${e.message ?: "network error"}")
       }
     }
-    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL).setMethodCallHandler { call, result ->
+  }
+
+  override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+    super.configureFlutterEngine(flutterEngine)
+
+    // Register native hardware-accelerated In-App WebView (supports YouTube embeds & lichess.org/video)
+    flutterEngine.platformViewsController.registry.registerViewFactory(
+      WEBVIEW_VIEW_TYPE,
+      InAppWebViewFactory(this, flutterEngine.dartExecutor.binaryMessenger),
+    )
+
+    tts = TextToSpeech(this) { status ->
+      if (status == TextToSpeech.SUCCESS) {
+        val best = pickBestVoice(null)
+        if (best != null) {
+          tts?.voice = best
+        } else {
+          tts?.language = Locale.US
+        }
+        tts?.setOnUtteranceProgressListener(
+          object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+              emitTtsEvent("onSpeechStart")
+            }
+
+            override fun onDone(utteranceId: String?) {
+              emitTtsEvent("onSpeechDone")
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+              emitTtsEvent("onSpeechError", "Voice synthesis interrupted.")
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+              emitTtsEvent("onSpeechError", "Voice synthesis error ($errorCode).")
+            }
+          },
+        )
+      }
+    }
+
+    val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL)
+    ttsChannel = channel
+    channel.setMethodCallHandler { call, result ->
       when (call.method) {
+        "getVoices" -> {
+          result.success(listRankedVoices())
+        }
         "speak" -> {
           val text = call.argument<String>("text") ?: ""
           val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
-          tts?.setSpeechRate(rate)
-          tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach_utterance")
-          result.success(null)
+          val pitch = (call.argument<Double>("pitch") ?: 1.0).toFloat()
+          val voiceName = call.argument<String>("voiceName")
+          stopAllSpeech()
+          val chosen = pickBestVoice(voiceName)
+          if (chosen != null) {
+            tts?.voice = chosen
+          }
+          tts?.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
+          tts?.setPitch(pitch.coerceIn(0.7f, 1.3f))
+          tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach_${System.currentTimeMillis()}")
+          result.success(chosen?.name ?: "default")
+        }
+        "speakCloud" -> {
+          val text = call.argument<String>("text") ?: ""
+          val voice = call.argument<String>("voice") ?: "Charon"
+          val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
+          val apiKey = call.argument<String>("apiKey") ?: ""
+          val endpoint = call.argument<String>("endpoint") ?: ""
+          if (apiKey.isBlank() && endpoint.isBlank()) {
+            result.error("NO_KEY", "Add your Gemini API key or Studio Voice URL in Voice Coach Settings.", null)
+          } else {
+            synthesizeAndPlayCloud(text, voice, rate, apiKey, endpoint)
+            result.success(true)
+          }
         }
         "stop" -> {
-          tts?.stop()
+          stopAllSpeech()
+          emitTtsEvent("onSpeechDone")
           result.success(null)
         }
         else -> result.notImplemented()
       }
     }
+
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GESTURES_CHANNEL).setMethodCallHandler {
       call, result ->
       if (call.method == "setSystemGestureExclusionRects") {
+        @Suppress("UNCHECKED_CAST")
         val arguments = call.arguments as List<Map<String, Int>>
         val decodedRects = decodeExclusionRects(arguments)
-        ViewCompat.setSystemGestureExclusionRects(activity.window.decorView, decodedRects)
+        ViewCompat.setSystemGestureExclusionRects(window.decorView, decodedRects)
         result.success(null)
       } else {
         result.notImplemented()
@@ -123,35 +487,24 @@ class MainActivity: FlutterActivity() {
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL).setMethodCallHandler {
       call, result ->
       when (call.method) {
-          "clearApplicationUserData" -> {
-            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            result.success(activityManager.clearApplicationUserData())
-          }
-          "getTotalRam" -> {
-            val memoryInfo = getAvailableMemory()
-            val totalMemInMb = memoryInfo.totalMem / 1048576L
-            result.success(totalMemInMb.toInt())
-          }
-          // Returns the default browser's package and version, used to attribute login failures.
-          "getDefaultBrowser" -> {
-            result.success(getDefaultBrowserInfo())
-          }
-          // "getAvailableRam" -> {
-          //   val memoryInfo = getAvailableMemory()
-          //   val availMemInMb = memoryInfo.availMem / 1048576L
-          //   result.success(availMemInMb.toInt())
-          // }
-          else -> {
-            result.notImplemented()
-          }
+        "getTotalRam" -> {
+          val totalRamInBytes = getAvailableMemory().totalMem
+          val totalRamInMegabytes = (totalRamInBytes / (1024 * 1024)).toInt()
+          result.success(totalRamInMegabytes)
+        }
+        "getDefaultBrowser" -> {
+          result.success(getDefaultBrowserInfo())
+        }
+        else -> result.notImplemented()
       }
     }
 
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).setMethodCallHandler {
       call, result ->
       if (call.method == "getInitialPgn") {
-        result.success(initialPgn)
+        val pgn = initialPgn
         initialPgn = null
+        result.success(pgn)
       } else {
         result.notImplemented()
       }
@@ -166,31 +519,28 @@ class MainActivity: FlutterActivity() {
         override fun onCancel(arguments: Any?) {
           shareEventSink = null
         }
-      }
+      },
     )
   }
 
-private fun decodeExclusionRects(inputRects: List<Map<String, Int>>): List<Rect> =
+  private fun decodeExclusionRects(inputRects: List<Map<String, Int>>): List<Rect> =
     inputRects.mapNotNull { item ->
-        val left = item["left"]
-        val top = item["top"]
-        val right = item["right"]
-        val bottom = item["bottom"]
-
-        // If any of these are null, the whole block returns null
-        if (left != null && top != null && right != null && bottom != null) {
-            Rect(left, top, right, bottom)
-        } else {
-            // Log a warning instead
-            Log.w("RectDecoder", "Skipping malformed rect: $item")
-            null
-        }
+      val left = item["left"]
+      val top = item["top"]
+      val right = item["right"]
+      val bottom = item["bottom"]
+      if (left != null && top != null && right != null && bottom != null) {
+        Rect(left, top, right, bottom)
+      } else {
+        Log.w("RectDecoder", "Skipping malformed rect: $item")
+        null
+      }
     }
 
   private fun getAvailableMemory(): ActivityManager.MemoryInfo {
     val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     return ActivityManager.MemoryInfo().also { memoryInfo ->
-        activityManager.getMemoryInfo(memoryInfo)
+      activityManager.getMemoryInfo(memoryInfo)
     }
   }
 
@@ -202,12 +552,146 @@ private fun decodeExclusionRects(inputRects: List<Map<String, Int>>): List<Rect>
       val pkg = resolveInfo?.activityInfo?.packageName ?: return null
       val version = try {
         pm.getPackageInfo(pkg, 0).versionName
-      } catch (e: Exception) {
+      } catch (_: Exception) {
         null
       }
       mapOf("package" to pkg, "version" to version)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
       null
     }
+  }
+}
+
+private class InAppWebViewFactory(
+  private val activity: MainActivity,
+  private val messenger: BinaryMessenger,
+) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+  override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
+    @Suppress("UNCHECKED_CAST")
+    val params = args as? Map<String, Any?> ?: emptyMap()
+    return InAppPlatformWebView(activity, context, messenger, viewId, params)
+  }
+}
+
+private class InAppPlatformWebView(
+  private val activity: MainActivity,
+  context: Context,
+  messenger: BinaryMessenger,
+  viewId: Int,
+  params: Map<String, Any?>,
+) : PlatformView {
+  private val channel = MethodChannel(messenger, "mobile.lichess.org/webview_$viewId")
+  private val webView: WebView = WebView(context)
+
+  init {
+    webView.setBackgroundColor(Color.parseColor("#161512"))
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+    webView.settings.apply {
+      javaScriptEnabled = true
+      domStorageEnabled = true
+      databaseEnabled = true
+      mediaPlaybackRequiresUserGesture = false
+      loadWithOverviewMode = true
+      useWideViewPort = true
+      javaScriptCanOpenWindowsAutomatically = true
+      mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+      cacheMode = WebSettings.LOAD_DEFAULT
+      setSupportMultipleWindows(false)
+      userAgentString = userAgentString.replace("; wv", "")
+    }
+
+    webView.webChromeClient = object : WebChromeClient() {
+      override fun onProgressChanged(view: WebView?, newProgress: Int) {
+        channel.invokeMethod("onProgress", newProgress)
+      }
+
+      override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+        if (view != null && callback != null) {
+          activity.showFullscreenVideo(view, callback)
+        }
+      }
+
+      override fun onHideCustomView() {
+        activity.hideFullscreenVideo()
+      }
+    }
+
+    webView.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+        val url = request?.url?.toString() ?: return false
+        return if (url.startsWith("http://") || url.startsWith("https://")) {
+          // Keep every page & video strictly INSIDE the app!
+          false
+        } else {
+          true
+        }
+      }
+
+      override fun onPageFinished(view: WebView?, url: String?) {
+        channel.invokeMethod(
+          "onPageFinished",
+          mapOf(
+            "url" to (url ?: ""),
+            "title" to (view?.title ?: ""),
+            "canGoBack" to (view?.canGoBack() ?: false),
+            "canGoForward" to (view?.canGoForward() ?: false),
+          ),
+        )
+      }
+
+      override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: WebResourceError?,
+      ) {
+        if (request?.isForMainFrame == true) {
+          channel.invokeMethod("onError", error?.description?.toString() ?: "Failed to load page")
+        }
+      }
+    }
+
+    channel.setMethodCallHandler { call, result ->
+      when (call.method) {
+        "loadUrl" -> {
+          val url = call.argument<String>("url") ?: ""
+          if (url.isNotBlank()) webView.loadUrl(url)
+          result.success(null)
+        }
+        "reload" -> {
+          webView.reload()
+          result.success(null)
+        }
+        "goBack" -> {
+          if (webView.canGoBack()) webView.goBack()
+          result.success(webView.canGoBack())
+        }
+        "goForward" -> {
+          if (webView.canGoForward()) webView.goForward()
+          result.success(webView.canGoForward())
+        }
+        else -> result.notImplemented()
+      }
+    }
+
+    val initialUrl = params["url"] as? String ?: ""
+    val initialHtml = params["html"] as? String ?: ""
+    if (initialHtml.isNotBlank()) {
+      val baseUrl = params["baseUrl"] as? String ?: "https://www.youtube-nocookie.com"
+      webView.loadDataWithBaseURL(baseUrl, initialHtml, "text/html", "UTF-8", null)
+    } else if (initialUrl.isNotBlank()) {
+      webView.loadUrl(initialUrl)
+    }
+  }
+
+  override fun getView(): View = webView
+
+  override fun dispose() {
+    activity.hideFullscreenVideo()
+    webView.stopLoading()
+    webView.loadUrl("about:blank")
+    webView.onPause()
+    webView.destroy()
   }
 }
