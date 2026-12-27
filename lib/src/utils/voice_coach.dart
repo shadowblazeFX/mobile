@@ -19,7 +19,6 @@ class VoiceOption {
 
 class StudioVoicePersona {
   const StudioVoicePersona(this.id, this.title, this.subtitle);
-
   final String id;
   final String title;
   final String subtitle;
@@ -33,9 +32,24 @@ const List<StudioVoicePersona> kStudioVoicePersonas = [
   StudioVoicePersona('Zephyr', 'Zephyr', 'Warm Mentor — friendly, encouraging'),
 ];
 
+class _QueuedCloudUtterance {
+  const _QueuedCloudUtterance({
+    required this.text,
+    required this.persona,
+    required this.rate,
+    required this.apiKey,
+    required this.endpoint,
+  });
+  final String text;
+  final String persona;
+  final double rate;
+  final String apiKey;
+  final String endpoint;
+}
+
 /// Professional Voice Coach supporting:
-/// 1. Studio AI Neural Voice (Gemini TTS 24kHz WAV via native MediaPlayer — optional key/endpoint on device)
-/// 2. Ranked HD Network/Neural Android Voices (with automatic best-voice selection & user voice picker)
+/// 1. Studio AI Neural Voice (Gemini TTS 24kHz WAV via native MediaPlayer — queued cleanly)
+/// 2. Ranked HD Network/Neural Android Voices (sentence-chunked + queued so speech never cuts off)
 class VoiceCoach {
   VoiceCoach._();
 
@@ -50,6 +64,8 @@ class VoiceCoach {
   static const String _kEndpoint = 'voice_coach_endpoint_v2';
 
   static bool _initialized = false;
+  static bool _cloudPlaying = false;
+  static final List<_QueuedCloudUtterance> _cloudQueue = [];
   static void Function()? _onStart;
   static void Function()? _onDone;
   static void Function(String error)? _onError;
@@ -62,10 +78,24 @@ class VoiceCoach {
         case 'onSpeechStart':
           _onStart?.call();
         case 'onSpeechDone':
+          if (_cloudPlaying) {
+            _cloudPlaying = false;
+            if (_cloudQueue.isNotEmpty) {
+              final next = _cloudQueue.removeAt(0);
+              await _dispatchCloud(next);
+              return;
+            }
+          }
           _onDone?.call();
         case 'onSpeechError':
           final msg = call.arguments is String ? call.arguments as String : 'Voice playback error.';
+          _cloudPlaying = false;
           _onError?.call(msg);
+          if (_cloudQueue.isNotEmpty) {
+            final next = _cloudQueue.removeAt(0);
+            await _dispatchCloud(next);
+            return;
+          }
           _onDone?.call();
       }
     });
@@ -202,9 +232,37 @@ class VoiceCoach {
     }
   }
 
-  static Future<void> speak(String text, {double? rate, bool force = false}) async {
+  static Future<void> _dispatchCloud(_QueuedCloudUtterance item) async {
+    _cloudPlaying = true;
+    try {
+      await _channel.invokeMethod<void>('speakCloud', <String, dynamic>{
+        'text': item.text,
+        'voice': item.persona,
+        'rate': item.rate,
+        'apiKey': item.apiKey,
+        'endpoint': item.endpoint,
+      });
+    } on PlatformException catch (e) {
+      _cloudPlaying = false;
+      _onError?.call(e.message ?? 'Studio AI Voice unavailable.');
+      _onDone?.call();
+    } catch (e) {
+      _cloudPlaying = false;
+      _onError?.call('Studio AI Voice error: $e');
+      _onDone?.call();
+    }
+  }
+
+  /// Speaks [text]. By default [interrupt] is false so rapid move explanations
+  /// are queued cleanly and NEVER cut each other off mid-sentence.
+  static Future<void> speak(
+    String text, {
+    double? rate,
+    bool force = false,
+    bool interrupt = false,
+  }) async {
     _ensureHandler();
-    final clean = text.trim();
+    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (clean.isEmpty) return;
     if (!force && !await isEnabled()) return;
 
@@ -214,25 +272,24 @@ class VoiceCoach {
     final endpoint = await getCustomEndpoint();
 
     if (mode == 'studio_ai' && (apiKey.isNotEmpty || endpoint.isNotEmpty)) {
-      try {
-        final persona = await getStudioPersona();
-        await _channel.invokeMethod<void>('speakCloud', <String, dynamic>{
-          'text': clean,
-          'voice': persona,
-          'rate': effectiveRate,
-          'apiKey': apiKey,
-          'endpoint': endpoint,
-        });
-        return;
-      } on PlatformException catch (e) {
-        _onError?.call(e.message ?? 'Studio AI Voice unavailable.');
-        _onDone?.call();
-        return;
-      } catch (e) {
-        _onError?.call('Studio AI Voice error: $e');
-        _onDone?.call();
-        return;
+      final persona = await getStudioPersona();
+      final item = _QueuedCloudUtterance(
+        text: clean,
+        persona: persona,
+        rate: effectiveRate,
+        apiKey: apiKey,
+        endpoint: endpoint,
+      );
+      if (interrupt) {
+        _cloudQueue.clear();
+        await _dispatchCloud(item);
+      } else if (_cloudPlaying) {
+        if (_cloudQueue.length >= 3) _cloudQueue.removeAt(0);
+        _cloudQueue.add(item);
+      } else {
+        await _dispatchCloud(item);
       }
+      return;
     }
 
     try {
@@ -243,6 +300,7 @@ class VoiceCoach {
         'rate': effectiveRate,
         'pitch': pitch,
         'voiceName': voiceName,
+        'interrupt': interrupt,
       });
     } on MissingPluginException {
       _onError?.call('Voice engine unavailable on this platform.');
@@ -255,6 +313,8 @@ class VoiceCoach {
 
   static Future<void> stop() async {
     _ensureHandler();
+    _cloudQueue.clear();
+    _cloudPlaying = false;
     try {
       await _channel.invokeMethod<void>('stop');
     } on MissingPluginException {

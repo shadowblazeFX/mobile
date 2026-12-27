@@ -67,7 +67,7 @@ jobs:
           # Keep Android versionCode strictly numeric and monotonic.
           BASE_BUILD="${PUBSPEC_BUILD:-1}"
           if ! [[ "$BASE_BUILD" =~ ^[0-9]+$ ]]; then BASE_BUILD=1; fi
-          BUILD_NUMBER=$((10#$BASE_BUILD + ${{ github.run_number }}))
+          BUILD_NUMBER=$((100000 + ${{ github.run_number }}))
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "build_name=${BUILD_NAME}" >> "$GITHUB_OUTPUT"
           echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
@@ -96,6 +96,7 @@ jobs:
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Configure Android signing keystore
+        id: signing
         working-directory: android
         env:
           PLAY_STORE_UPLOAD_KEY: ${{ secrets.PLAY_STORE_UPLOAD_KEY }}
@@ -108,6 +109,7 @@ jobs:
             echo "$PLAY_STORE_UPLOAD_KEY" | base64 --decode > app/upload-keystore.jks
             printf "storeFile=upload-keystore.jks\nkeyAlias=%s\nstorePassword=%s\nkeyPassword=%s\n" \
               "$KEYSTORE_KEY_ALIAS" "$KEYSTORE_STORE_PASSWORD" "$KEYSTORE_KEY_PASSWORD" > key.properties
+            echo "mode=persistent" >> "$GITHUB_OUTPUT"
           else
             echo "No signing secrets found; generating ephemeral release keystore for open-source build."
             TEMP_PASS=$(openssl rand -hex 16)
@@ -122,6 +124,8 @@ jobs:
               -dname "CN=Lichess Mobile Custom, OU=Mobile, O=CustomBuild, L=Unknown, S=Unknown, C=US"
             printf "storeFile=upload-keystore.jks\nkeyAlias=release\nstorePassword=%s\nkeyPassword=%s\n" \
               "$TEMP_PASS" "$TEMP_PASS" > key.properties
+            echo "mode=ephemeral" >> "$GITHUB_OUTPUT"
+            echo "::warning::No persistent keystore secrets found; this APK uses a temporary signing key. Add PLAY_STORE_UPLOAD_KEY, KEYSTORE_KEY_ALIAS, KEYSTORE_STORE_PASSWORD, and KEYSTORE_KEY_PASSWORD in GitHub Secrets for seamless in-place updates."
           fi
 
       - name: Build universal release APK (connected to live lichess.org)
@@ -187,6 +191,13 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
+          body: |
+            **Version:** ${{ steps.version.outputs.tag }} (versionCode `${{ steps.version.outputs.build_number }}`)
+            **Signing Mode:** `${{ steps.signing.outputs.mode }}`
+
+            > **Updating from an older version?** Android requires every update APK to share the **same signing certificate**.
+            > - If this release shows `ephemeral` (no keystore secrets configured yet), uninstall the older APK once before installing this one.
+            > - For seamless one-tap in-place updates forever (without uninstalling or losing local data), add your keystore secrets once in GitHub Settings > Secrets and variables > Actions: `PLAY_STORE_UPLOAD_KEY` (base64 `.jks`), `KEYSTORE_KEY_ALIAS`, `KEYSTORE_STORE_PASSWORD`, and `KEYSTORE_KEY_PASSWORD`.
           files: |
             release-apks/*.apk
             release-apks/SHA256SUMS.txt

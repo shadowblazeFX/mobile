@@ -12,6 +12,10 @@ import 'package:lichess_mobile/src/tab_navigation.dart';
 import 'package:lichess_mobile/src/utils/l10n_context.dart';
 import 'package:lichess_mobile/src/view/account/account_menu.dart';
 import 'package:lichess_mobile/src/view/coordinate_training/coordinate_training_screen.dart';
+import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
+import 'package:lichess_mobile/src/view/drills/drills_hub_screen.dart';
+import 'package:lichess_mobile/src/view/drills/game_import_roadmap_screen.dart';
+import 'package:lichess_mobile/src/view/drills/opening_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/learn/learn_screen.dart';
 import 'package:lichess_mobile/src/view/practice/practice_screen.dart';
 import 'package:lichess_mobile/src/view/study/study_list.dart';
@@ -140,6 +144,49 @@ class const _Body() extends ConsumerWidget {
                   title: Text(context.l10n.coordinatesCoordinateTraining, style: Styles.callout),
                   onTap: () =>
                       Navigator.of(context).pushHidingTabBar(CoordinateTrainingScreen.buildRoute()),
+                ),
+              ],
+            ),
+            // Guided Coaching & Opening Roadmap (no videos in Learn — videos stay in More & Studio!)
+            ListSection(
+              header: const Text('Coach & Opening Studio'),
+              hasLeading: true,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.psychology_alt_outlined),
+                  trailing: Theme.of(context).platform == TargetPlatform.iOS
+                      ? const CupertinoListTileChevron()
+                      : null,
+                  title: Text('Coach Mode (Dr. Wolf Style)', style: Styles.callout),
+                  subtitle: const Text('Auto-voice explanations, eval bar & live move review'),
+                  onTap: () => Navigator.of(context).pushHidingTabBar(CoachModeScreen.buildRoute()),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.account_tree_outlined),
+                  trailing: Theme.of(context).platform == TargetPlatform.iOS
+                      ? const CupertinoListTileChevron()
+                      : null,
+                  title: Text('Opening Tree & Roadmap', style: Styles.callout),
+                  subtitle: const Text('White e4/d4 & Black defenses + 3,600+ ECO database'),
+                  onTap: () => Navigator.of(context).pushHidingTabBar(OpeningRoadmapScreen.buildRoute()),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.cloud_download_outlined),
+                  trailing: Theme.of(context).platform == TargetPlatform.iOS
+                      ? const CupertinoListTileChevron()
+                      : null,
+                  title: Text('Import Lichess / Chess.com Games', style: Styles.callout),
+                  subtitle: const Text('Analyze opening mistakes & build your personal roadmap'),
+                  onTap: () => Navigator.of(context).pushHidingTabBar(GameImportRoadmapScreen.buildRoute()),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.track_changes_outlined),
+                  trailing: Theme.of(context).platform == TargetPlatform.iOS
+                      ? const CupertinoListTileChevron()
+                      : null,
+                  title: Text('Drills Hub (Mates & Middlegame)', style: Styles.callout),
+                  subtitle: const Text('Interactive opening, tactical & checkmate drills'),
+                  onTap: () => Navigator.of(context).pushHidingTabBar(DrillsHubScreen.buildRoute()),
                 ),
               ],
             ),

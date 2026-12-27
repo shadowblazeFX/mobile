@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -58,6 +60,10 @@ class MainActivity : FlutterActivity() {
   private var tts: TextToSpeech? = null
   private var ttsChannel: MethodChannel? = null
   private var mediaPlayer: MediaPlayer? = null
+  private var audioFocusRequest: AudioFocusRequest? = null
+  private var pendingLocalChunks: Int = 0
+  private var isLocalSpeaking: Boolean = false
+  private var lastUtteranceId: String? = null
   private val executor = Executors.newSingleThreadExecutor()
 
   // Fullscreen HTML5 / YouTube video overlay state
@@ -162,7 +168,42 @@ class MainActivity : FlutterActivity() {
     }
   }
 
-  private fun stopAllSpeech() {
+  private fun requestSpeechAudioFocus() {
+    try {
+      val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val attrs = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+          .setAudioAttributes(attrs)
+          .setAcceptsDelayedFocusGain(false)
+          .setOnAudioFocusChangeListener { change ->
+            // Ignore transient ducks so Coach Voice never stops mid-sentence.
+            if (change == AudioManager.AUDIOFOCUS_LOSS) {
+              stopAllSpeech()
+              emitTtsEvent("onSpeechDone")
+            }
+          }
+          .build()
+        audioFocusRequest = req
+        am.requestAudioFocus(req)
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun abandonSpeechAudioFocus() {
+    try {
+      val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+      }
+      audioFocusRequest = null
+    } catch (_: Exception) {}
+  }
+
+  private fun releaseMediaPlayer() {
     try {
       mediaPlayer?.stop()
     } catch (_: Exception) {}
@@ -170,9 +211,51 @@ class MainActivity : FlutterActivity() {
       mediaPlayer?.release()
     } catch (_: Exception) {}
     mediaPlayer = null
+  }
+
+  private fun stopAllSpeech() {
+    releaseMediaPlayer()
+    pendingLocalChunks = 0
+    isLocalSpeaking = false
+    lastUtteranceId = null
     try {
       tts?.stop()
     } catch (_: Exception) {}
+    abandonSpeechAudioFocus()
+  }
+
+  private fun splitIntoSpeechChunks(raw: String, maxLen: Int = 280): List<String> {
+    val clean = raw.replace(Regex("\\s+"), " ").trim()
+    if (clean.isEmpty()) return emptyList()
+    if (clean.length <= maxLen) return listOf(clean)
+    val sentences = clean.split(Regex("(?<=[.!?])\\s+"))
+    val chunks = mutableListOf<String>()
+    val cur = StringBuilder()
+    for (s in sentences) {
+      val part = s.trim()
+      if (part.isEmpty()) continue
+      if (cur.isNotEmpty() && cur.length + 1 + part.length > maxLen) {
+        chunks.add(cur.toString())
+        cur.clear()
+      }
+      if (part.length > maxLen) {
+        if (cur.isNotEmpty()) {
+          chunks.add(cur.toString())
+          cur.clear()
+        }
+        var start = 0
+        while (start < part.length) {
+          val end = (start + maxLen).coerceAtMost(part.length)
+          chunks.add(part.substring(start, end))
+          start = end
+        }
+      } else {
+        if (cur.isNotEmpty()) cur.append(" ")
+        cur.append(part)
+      }
+    }
+    if (cur.isNotEmpty()) chunks.add(cur.toString())
+    return chunks
   }
 
   private fun pickBestVoice(preferredName: String?): Voice? {
@@ -350,6 +433,7 @@ class MainActivity : FlutterActivity() {
         runOnUiThread {
           try {
             stopAllSpeech()
+            requestSpeechAudioFocus()
             val player = MediaPlayer().apply {
               setAudioAttributes(
                 AudioAttributes.Builder()
@@ -368,9 +452,13 @@ class MainActivity : FlutterActivity() {
                 mp.start()
               }
               setOnCompletionListener {
+                releaseMediaPlayer()
+                abandonSpeechAudioFocus()
                 emitTtsEvent("onSpeechDone")
               }
               setOnErrorListener { _, _, _ ->
+                releaseMediaPlayer()
+                abandonSpeechAudioFocus()
                 emitTtsEvent("onSpeechError", "Audio playback failed.")
                 true
               }
@@ -407,20 +495,39 @@ class MainActivity : FlutterActivity() {
         tts?.setOnUtteranceProgressListener(
           object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-              emitTtsEvent("onSpeechStart")
+              if (!isLocalSpeaking) {
+                isLocalSpeaking = true
+                emitTtsEvent("onSpeechStart")
+              }
             }
 
             override fun onDone(utteranceId: String?) {
-              emitTtsEvent("onSpeechDone")
+              pendingLocalChunks = (pendingLocalChunks - 1).coerceAtLeast(0)
+              if (pendingLocalChunks == 0 || utteranceId == lastUtteranceId) {
+                pendingLocalChunks = 0
+                isLocalSpeaking = false
+                abandonSpeechAudioFocus()
+                emitTtsEvent("onSpeechDone")
+              }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-              emitTtsEvent("onSpeechError", "Voice synthesis interrupted.")
+              pendingLocalChunks = (pendingLocalChunks - 1).coerceAtLeast(0)
+              if (pendingLocalChunks == 0) {
+                isLocalSpeaking = false
+                abandonSpeechAudioFocus()
+                emitTtsEvent("onSpeechError", "Voice synthesis interrupted.")
+              }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-              emitTtsEvent("onSpeechError", "Voice synthesis error ($errorCode).")
+              pendingLocalChunks = (pendingLocalChunks - 1).coerceAtLeast(0)
+              if (pendingLocalChunks == 0) {
+                isLocalSpeaking = false
+                abandonSpeechAudioFocus()
+                emitTtsEvent("onSpeechError", "Voice synthesis error ($errorCode).")
+              }
             }
           },
         )
@@ -439,14 +546,34 @@ class MainActivity : FlutterActivity() {
           val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
           val pitch = (call.argument<Double>("pitch") ?: 1.0).toFloat()
           val voiceName = call.argument<String>("voiceName")
-          stopAllSpeech()
+          val interrupt = call.argument<Boolean>("interrupt") ?: false
+          val chunks = splitIntoSpeechChunks(text)
+          if (chunks.isEmpty()) {
+            result.success("empty")
+            return@setMethodCallHandler
+          }
+          if (interrupt) {
+            stopAllSpeech()
+          } else {
+            // Do not cut off active cloud or local speech mid-sentence.
+            releaseMediaPlayer()
+          }
+          requestSpeechAudioFocus()
           val chosen = pickBestVoice(voiceName)
           if (chosen != null) {
             tts?.voice = chosen
           }
           tts?.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
           tts?.setPitch(pitch.coerceIn(0.7f, 1.3f))
-          tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach_${System.currentTimeMillis()}")
+          val ts = System.currentTimeMillis()
+          val isFirstFlush = interrupt || !isLocalSpeaking
+          chunks.forEachIndexed { idx, chunk ->
+            val mode = if (idx == 0 && isFirstFlush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val uid = "coach_${ts}_$idx"
+            if (idx == chunks.lastIndex) lastUtteranceId = uid
+            pendingLocalChunks += 1
+            tts?.speak(chunk, mode, null, uid)
+          }
           result.success(chosen?.name ?: "default")
         }
         "speakCloud" -> {

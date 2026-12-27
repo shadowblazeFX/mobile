@@ -3,6 +3,8 @@ import 'package:lichess_mobile/src/model/analysis/move_classification.dart';
 import 'package:lichess_mobile/src/model/game/player.dart';
 import 'package:lichess_mobile/src/utils/studio_store.dart';
 import 'package:lichess_mobile/src/utils/voice_coach.dart';
+import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
+import 'package:lichess_mobile/src/view/drills/game_import_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/more/all_in_one_tools_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,6 +30,8 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
   double _rate = 1.0;
   String _engineLabel = 'Auto HD Neural Voice';
   String _error = '';
+  bool _showEval = true;
+  bool _showMoveBadges = true;
 
   @override
   void initState() {
@@ -59,10 +63,14 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
   Future<void> _refreshVoiceMeta() async {
     final r = await VoiceCoach.getRate();
     final label = await VoiceCoach.activeEngineLabel();
+    final showEval = await StudioStore.getReviewShowEvalBar();
+    final showBadges = await StudioStore.getReviewShowMoveBadges();
     if (mounted) {
       setState(() {
         _rate = r;
         _engineLabel = label;
+        _showEval = showEval;
+        _showMoveBadges = showBadges;
       });
     }
   }
@@ -70,7 +78,6 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
   @override
   void dispose() {
     VoiceCoach.clearListeners();
-    VoiceCoach.stop();
     super.dispose();
   }
 
@@ -115,7 +122,7 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
       _speaking = true;
       _error = '';
     });
-    await VoiceCoach.speak(_buildCoachReport(), rate: _rate, force: true);
+    await VoiceCoach.speak(_buildCoachReport(), rate: _rate, force: true, interrupt: true);
   }
 
   Future<void> _saveToNotebook() async {
@@ -234,6 +241,42 @@ class _ReviewCoachPanelState extends State<ReviewCoachPanel> {
                       onPressed: _saved ? null : _saveToNotebook,
                       icon: Icon(_saved ? Icons.check : Icons.bookmark_add_outlined, size: 18),
                       label: Text(_saved ? 'Saved' : 'Save to Notebook'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(CoachModeScreen.buildRoute()),
+                      icon: const Icon(Icons.psychology_alt_outlined, size: 18),
+                      label: const Text('Coach Mode'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(GameImportRoadmapScreen.buildRoute()),
+                      icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                      label: const Text('Build Roadmap'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilterChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('Eval Bar', style: TextStyle(fontSize: 11.5)),
+                      selected: _showEval,
+                      onSelected: (v) async {
+                        await StudioStore.setReviewShowEvalBar(v);
+                        await StudioStore.setCoachShowEvalBar(v);
+                        if (mounted) setState(() => _showEval = v);
+                      },
+                    ),
+                    FilterChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('Move Badges', style: TextStyle(fontSize: 11.5)),
+                      selected: _showMoveBadges,
+                      onSelected: (v) async {
+                        await StudioStore.setReviewShowMoveBadges(v);
+                        await StudioStore.setCoachShowLiveReview(v);
+                        if (mounted) setState(() => _showMoveBadges = v);
+                      },
                     ),
                   ],
                 ),

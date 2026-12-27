@@ -18,6 +18,10 @@ import 'package:lichess_mobile/src/utils/l10n_context.dart';
 import 'package:lichess_mobile/src/utils/screen.dart';
 import 'package:lichess_mobile/src/utils/string.dart';
 import 'package:lichess_mobile/src/view/account/account_menu.dart';
+import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
+import 'package:lichess_mobile/src/view/drills/drills_data.dart';
+import 'package:lichess_mobile/src/view/drills/drills_hub_screen.dart';
+import 'package:lichess_mobile/src/view/drills/opening_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/puzzle/dashboard_screen.dart';
 import 'package:lichess_mobile/src/view/puzzle/puzzle_history_screen.dart';
 import 'package:lichess_mobile/src/view/puzzle/puzzle_screen.dart';
@@ -289,6 +293,32 @@ class const _PuzzleMenu() extends ConsumerWidget {
                   Navigator.of(context).pushHidingTabBar(StormScreen.buildRoute());
                 }
               : null,
+        ),
+        _PuzzleMenuListTile(
+          icon: Icons.track_changes_outlined,
+          title: 'Tactical & Mate Drills Hub',
+          subtitle: 'Guided checkmates, middlegame tactics & opening traps',
+          onTap: () {
+            Navigator.of(context).pushHidingTabBar(
+              DrillsHubScreen.buildRoute(initialCategory: DrillCategory.endgame),
+            );
+          },
+        ),
+        _PuzzleMenuListTile(
+          icon: Icons.psychology_alt_outlined,
+          title: 'Coach Mode (Live Blunder Check)',
+          subtitle: 'Play with real-time eval bar & auto-voice explanations',
+          onTap: () {
+            Navigator.of(context).pushHidingTabBar(CoachModeScreen.buildRoute());
+          },
+        ),
+        _PuzzleMenuListTile(
+          icon: Icons.account_tree_outlined,
+          title: 'Opening Tree & Roadmap',
+          subtitle: 'Practice variations you actually face as White or Black',
+          onTap: () {
+            Navigator.of(context).pushHidingTabBar(OpeningRoadmapScreen.buildRoute());
+          },
         ),
         if (authUser != null) ...[
           _PuzzleMenuListTile(

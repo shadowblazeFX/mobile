@@ -10,6 +10,7 @@ import 'package:lichess_mobile/src/view/coordinate_training/coordinate_training_
 import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
 import 'package:lichess_mobile/src/view/drills/drills_data.dart';
 import 'package:lichess_mobile/src/view/drills/drills_hub_screen.dart';
+import 'package:lichess_mobile/src/view/drills/game_import_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/drills/opening_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/explorer/opening_explorer_screen.dart';
 import 'package:lichess_mobile/src/view/practice/practice_screen.dart';
@@ -76,22 +77,34 @@ class AllInOneStudioScreen extends StatelessWidget {
         const Color(0xFF629924),
         [
           _StudioItem(
+            Icons.account_tree_outlined,
+            'Opening Tree (White & Black)',
+            'e4/d4/Black defenses, variation counts & Coach practice',
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 0)),
+          ),
+          _StudioItem(
             Icons.route_outlined,
             'Opening Roadmap (By Style)',
             'Fried Liver, Najdorf, London & 26 lines: Demo -> Test -> Drill',
-            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 0)),
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 1)),
+          ),
+          _StudioItem(
+            Icons.cloud_download_outlined,
+            'Import Lichess / Chess.com Games',
+            'Analyze opening mistakes & build your personal roadmap',
+            () => Navigator.of(context).push(GameImportRoadmapScreen.buildRoute()),
           ),
           _StudioItem(
             Icons.menu_book_outlined,
             'All ECO Openings (3,600+ DB)',
             'Search every official variation offline & drill it',
-            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 1)),
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 2)),
           ),
           _StudioItem(
             Icons.style_outlined,
             'My Opening Drill Deck',
             'Saved openings queued for step-by-step memorization',
-            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 2)),
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 3)),
           ),
           _StudioItem(
             Icons.library_books_outlined,

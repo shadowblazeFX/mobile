@@ -12,9 +12,12 @@ import 'package:lichess_mobile/src/styles/styles.dart';
 import 'package:lichess_mobile/src/utils/navigation.dart';
 import 'package:lichess_mobile/src/utils/studio_store.dart';
 import 'package:lichess_mobile/src/utils/voice_coach.dart';
+import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
+import 'package:lichess_mobile/src/view/drills/game_import_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/drills/opening_roadmap_data.dart';
 import 'package:lichess_mobile/src/view/settings/piece_set_screen.dart';
 import 'package:lichess_mobile/src/widgets/board.dart';
+import 'package:lichess_mobile/src/widgets/board_thumbnail.dart';
 import 'package:lichess_mobile/src/widgets/platform.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,8 +41,8 @@ class OpeningRoadmapScreen extends ConsumerStatefulWidget {
 class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(
-    length: 3,
-    initialIndex: widget.initialTab.clamp(0, 2),
+    length: 4,
+    initialIndex: widget.initialTab.clamp(0, 3),
     vsync: this,
   );
 
@@ -51,6 +54,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
   bool _dbLoading = false;
   List<Map<String, dynamic>> _deck = const [];
   List<String> _mastered = const [];
+  Map<String, Map<String, dynamic>> _progress = const {};
 
   @override
   void initState() {
@@ -69,6 +73,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
     final styleId = await StudioStore.getOpeningStyle();
     final deck = await StudioStore.getOpeningDrillDeck();
     final mastered = await StudioStore.getMasteredDrills();
+    final progress = await StudioStore.getOpeningProgress();
     if (!mounted) return;
     setState(() {
       _style = OpeningStyle.values.firstWhere(
@@ -77,6 +82,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
       );
       _deck = deck;
       _mastered = mastered;
+      _progress = progress;
     });
   }
 
@@ -167,8 +173,15 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
 
     return PlatformScaffold(
       appBar: PlatformAppBar(
-        title: const Text('Opening Roadmap'),
+        title: const Text('Opening Tree & Roadmap'),
         actions: [
+          IconButton(
+            tooltip: 'Fetch Lichess / Chess.com Games',
+            icon: const Icon(Icons.cloud_download_outlined),
+            onPressed: () => Navigator.of(context)
+                .push(GameImportRoadmapScreen.buildRoute())
+                .then((_) => _loadState()),
+          ),
           IconButton(
             tooltip: 'Piece style',
             icon: const Icon(Icons.extension_outlined),
@@ -181,8 +194,9 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
           TabBar(
             controller: _tabs,
             tabs: [
+              const Tab(icon: Icon(Icons.account_tree_outlined, size: 18), text: 'Tree'),
               const Tab(icon: Icon(Icons.route_outlined, size: 18), text: 'Roadmap'),
-              const Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'All ECO DB'),
+              const Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'ECO DB'),
               Tab(icon: const Icon(Icons.bookmark_added_outlined, size: 18), text: 'Deck (${_deck.length})'),
             ],
           ),
@@ -190,6 +204,11 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
             child: TabBarView(
               controller: _tabs,
               children: [
+                // TAB 0: Interactive Move-1 Opening Tree (White e4/d4/c4/Nf3 & Black defenses)
+                _OpeningTreeTab(
+                  progress: _progress,
+                  onDeckChanged: _loadState,
+                ),
                 // TAB 1: Style-Based Roadmap
                 ListView(
                   padding: const EdgeInsets.all(14),
@@ -404,7 +423,7 @@ class _OpeningRoadmapScreenState extends ConsumerState<OpeningRoadmapScreen>
                         itemBuilder: (context, idx) {
                           final item = _deck[idx];
                           final id = item['id'] as String? ?? '';
-                          final side = item['side'] == 'b' ? Side.black : Side.white;
+                          final side = (item['side'] == 'b' || item['side'] == 'black') ? Side.black : Side.white;
                           final moves = (item['line'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
                           final op = RoadmapOpening(
                             id: id,
@@ -949,6 +968,432 @@ class _StagePill extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+class _TreeBranch {
+  const _TreeBranch({
+    required this.san,
+    required this.variations,
+    required this.sampleEco,
+    required this.sampleName,
+    required this.isSharp,
+  });
+
+  final String san;
+  final int variations;
+  final String sampleEco;
+  final String sampleName;
+  final bool isSharp;
+}
+
+/// Interactive Opening Tree:
+/// Pick White (1.e4, 1.d4, 1.c4, 1.Nf3) or Black (vs 1.e4: Sicilian/Caro-Kann/French/e5,
+/// vs 1.d4: QGD/KID/Slav/Nimzo), see how many variations/problems exist ahead, filter
+/// Solid vs Sharp book styles, and launch straight into Coach Mode with Opening Guide!
+class _OpeningTreeTab extends ConsumerStatefulWidget {
+  const _OpeningTreeTab({
+    required this.progress,
+    required this.onDeckChanged,
+  });
+
+  final Map<String, Map<String, dynamic>> progress;
+  final VoidCallback onDeckChanged;
+
+  @override
+  ConsumerState<_OpeningTreeTab> createState() => _OpeningTreeTabState();
+}
+
+class _OpeningTreeTabState extends ConsumerState<_OpeningTreeTab> {
+  Side _side = Side.white;
+  List<String> _moves = [];
+  String _styleFilter = 'all'; // 'all' | 'solid' | 'sharp'
+  bool _loading = false;
+  int _totalVariations = 0;
+  String _currentName = 'Starting Position';
+  String _currentEco = '';
+  List<_TreeBranch> _branches = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _queryTree();
+  }
+
+  static bool _isSharp(String name) {
+    final l = name.toLowerCase();
+    return l.contains('gambit') ||
+        l.contains('attack') ||
+        l.contains('fried liver') ||
+        l.contains('dragon') ||
+        l.contains('traxler') ||
+        l.contains('najdorf') ||
+        l.contains('counter') ||
+        l.contains('evans') ||
+        l.contains('smith-morra') ||
+        l.contains('budapest') ||
+        l.contains('sicilian');
+  }
+
+  static String _toPgn(List<String> moves) {
+    if (moves.isEmpty) return '';
+    final b = StringBuffer();
+    for (int i = 0; i < moves.length; i++) {
+      if (i.isEven) b.write('${(i ~/ 2) + 1}. ');
+      b.write('${moves[i]} ');
+    }
+    return b.toString().trim();
+  }
+
+  static List<String> _tokens(String pgn) {
+    return pgn
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty && !RegExp(r'^\d+\.+$').hasMatch(t))
+        .toList();
+  }
+
+  Position _currentPos() {
+    Position p = Chess.initial;
+    for (final s in _moves) {
+      final mv = p.parseSan(s);
+      if (mv is NormalMove) p = p.play(mv);
+    }
+    return p;
+  }
+
+  Future<void> _queryTree() async {
+    setState(() => _loading = true);
+    try {
+      final db = await ref.read(openingsDatabaseProvider.future);
+      final prefix = _toPgn(_moves);
+      final rows = prefix.isEmpty
+          ? await db.rawQuery('SELECT eco, name, pgn FROM openings')
+          : await db.query(
+              'openings',
+              columns: ['eco', 'name', 'pgn'],
+              where: 'pgn LIKE ?',
+              whereArgs: ['$prefix%'],
+            );
+
+      int total = 0;
+      String exactName = _moves.isEmpty ? 'Starting Position' : _currentName;
+      String exactEco = _moves.isEmpty ? '' : _currentEco;
+      final Map<String, ({int n, String eco, String name, bool sharp})> grouped = {};
+
+      for (final r in rows) {
+        final pgn = (r['pgn'] as String? ?? '').trim();
+        final eco = (r['eco'] as String? ?? '').trim();
+        final name = (r['name'] as String? ?? '').trim();
+        final toks = _tokens(pgn);
+        if (toks.length < _moves.length) continue;
+        bool ok = true;
+        for (int i = 0; i < _moves.length; i++) {
+          if (toks[i] != _moves[i]) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        total++;
+        if (toks.length == _moves.length) {
+          exactName = name;
+          exactEco = eco;
+          continue;
+        }
+        final next = toks[_moves.length];
+        final prev = grouped[next];
+        final sharp = _isSharp(name);
+        if (prev == null) {
+          grouped[next] = (n: 1, eco: eco, name: name, sharp: sharp);
+        } else {
+          grouped[next] = (
+            n: prev.n + 1,
+            eco: prev.eco,
+            name: prev.name,
+            sharp: prev.sharp || sharp,
+          );
+        }
+      }
+
+      final branches = grouped.entries
+          .map(
+            (e) => _TreeBranch(
+              san: e.key,
+              variations: e.value.n,
+              sampleEco: e.value.eco,
+              sampleName: e.value.name,
+              isSharp: e.value.sharp,
+            ),
+          )
+          .toList()
+        ..sort((a, b) => b.variations.compareTo(a.variations));
+
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _totalVariations = total;
+          _currentName = exactName;
+          _currentEco = exactEco;
+          _branches = branches;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _setLine(List<String> moves, {Side? side}) {
+    setState(() {
+      if (side != null) _side = side;
+      _moves = List<String>.from(moves);
+    });
+    _queryTree();
+  }
+
+  void _pushMove(String san) {
+    setState(() => _moves = [..._moves, san]);
+    _queryTree();
+  }
+
+  void _popMove() {
+    if (_moves.isEmpty) return;
+    setState(() => _moves = _moves.sublist(0, _moves.length - 1));
+    _queryTree();
+  }
+
+  Future<void> _saveCurrentToDeck() async {
+    if (_moves.isEmpty) return;
+    final id = 'tree_${_moves.join("_")}';
+    await StudioStore.upsertOpeningDrill({
+      'id': id,
+      'title': _currentName,
+      'eco': _currentEco,
+      'side': _side == Side.white ? 'w' : 'b',
+      'line': _moves,
+      'family': 'Opening Tree',
+      'difficulty': '$_totalVariations variations',
+      'overview': 'Branch from your Opening Tree: $_toPgn(_moves)',
+    });
+    widget.onDeckChanged();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Saved branch to your Drill Deck!')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pos = _currentPos();
+    final key = _currentEco.isNotEmpty ? '$_currentEco:$_currentName' : _currentName;
+    final stats = widget.progress[key];
+    final cleanCount = stats?['clean'] as int? ?? 0;
+    final mistakeCount = stats?['mistakes'] as int? ?? 0;
+
+    final shownBranches = _branches.where((b) {
+      if (_styleFilter == 'solid') return !b.isSharp;
+      if (_styleFilter == 'sharp') return b.isSharp;
+      return true;
+    }).toList();
+
+    final quickPaths = _side == Side.white
+        ? <({String label, List<String> moves})>[
+            (label: '1. e4', moves: ['e4']),
+            (label: '1. d4', moves: ['d4']),
+            (label: '1. c4', moves: ['c4']),
+            (label: '1. Nf3', moves: ['Nf3']),
+            (label: 'Italian', moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4']),
+            (label: 'London', moves: ['d4', 'd5', 'Bf4']),
+          ]
+        : <({String label, List<String> moves})>[
+            (label: 'vs e4: Sicilian', moves: ['e4', 'c5']),
+            (label: 'vs e4: Caro-Kann', moves: ['e4', 'c6']),
+            (label: 'vs e4: French', moves: ['e4', 'e6']),
+            (label: 'vs e4: 1...e5', moves: ['e4', 'e5']),
+            (label: 'vs d4: QGD', moves: ['d4', 'd5', 'c4', 'e6']),
+            (label: 'vs d4: KID', moves: ['d4', 'Nf6', 'c4', 'g6']),
+          ];
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        // Side selector (White or Black)
+        SegmentedButton<Side>(
+          segments: const [
+            ButtonSegment(value: Side.white, label: Text('Play as White')),
+            ButtonSegment(value: Side.black, label: Text('Play as Black')),
+          ],
+          selected: {_side},
+          onSelectionChanged: (s) => setState(() => _side = s.first),
+        ),
+        const SizedBox(height: 10),
+
+        // Quick-start root branches
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final qp in quickPaths)
+              ActionChip(
+                label: Text(qp.label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                onPressed: () => _setLine(qp.moves),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Live Board Preview + Variation/Problem Count Card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                BoardThumbnail(
+                  size: 108,
+                  orientation: _side,
+                  fen: pos.fen,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _currentEco.isNotEmpty ? '$_currentEco · $_currentName' : _currentName,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _moves.isEmpty ? 'Pick your first move below' : _toPgn(_moves),
+                        style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '$_totalVariations variations / problems to face',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF629924)),
+                      ),
+                      if (cleanCount > 0 || mistakeCount > 0) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Coach progress: $cleanCount clean · $mistakeCount mistakes',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // Actions: Practice in Coach Mode, Back, Reset, Save to Deck
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              icon: const Icon(Icons.psychology_alt_outlined, size: 18),
+              label: const Text('Practice in Coach Mode'),
+              onPressed: () {
+                Navigator.of(context).push(
+                  CoachModeScreen.buildRoute(
+                    initialMoves: _moves,
+                    initialSide: _side,
+                    focusOpeningTitle: _currentName,
+                    enableOpeningGuide: true,
+                  ),
+                ).then((_) => widget.onDeckChanged());
+              },
+            ),
+            if (_moves.isNotEmpty)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.arrow_back, size: 16),
+                label: const Text('Back'),
+                onPressed: _popMove,
+              ),
+            if (_moves.isNotEmpty)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Reset'),
+                onPressed: () => _setLine([]),
+              ),
+            if (_moves.isNotEmpty)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+                label: const Text('Add to Deck'),
+                onPressed: _saveCurrentToDeck,
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Book Move Style Filter (Solid vs Sharp)
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Next Book Moves', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+            ),
+            for (final st in [('all', 'All'), ('solid', 'Solid'), ('sharp', 'Sharp')])
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(st.$2, style: const TextStyle(fontSize: 11)),
+                  selected: _styleFilter == st.$1,
+                  onSelected: (_) => setState(() => _styleFilter = st.$1),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (shownBranches.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('End of indexed theory here — tap "Practice in Coach Mode" to continue playing and drilling!'),
+            ),
+          )
+        else
+          for (final b in shownBranches.take(20))
+            Card(
+              margin: const EdgeInsets.only(bottom: 7),
+              child: ListTile(
+                dense: true,
+                leading: CircleAvatar(
+                  radius: 17,
+                  backgroundColor: (b.isSharp ? const Color(0xFFE58F2A) : const Color(0xFF3692E7))
+                      .withValues(alpha: 0.16),
+                  child: Icon(
+                    b.isSharp ? Icons.local_fire_department_outlined : Icons.shield_outlined,
+                    size: 17,
+                    color: b.isSharp ? const Color(0xFFE58F2A) : const Color(0xFF3692E7),
+                  ),
+                ),
+                title: Text(
+                  '${_moves.length.isEven ? "${(_moves.length ~/ 2) + 1}." : "${(_moves.length ~/ 2) + 1}..."} ${b.san}  (${b.variations} variations)',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                subtitle: Text(
+                  '${b.isSharp ? "Sharp / Tactical" : "Solid / Mainline"} · ${b.sampleName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _pushMove(b.san),
+              ),
+            ),
+      ],
     );
   }
 }
