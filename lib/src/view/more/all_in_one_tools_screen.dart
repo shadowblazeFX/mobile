@@ -7,8 +7,10 @@ import 'package:lichess_mobile/src/utils/studio_store.dart';
 import 'package:lichess_mobile/src/utils/voice_coach.dart';
 import 'package:lichess_mobile/src/view/board_editor/board_editor_screen.dart';
 import 'package:lichess_mobile/src/view/coordinate_training/coordinate_training_screen.dart';
+import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
 import 'package:lichess_mobile/src/view/drills/drills_data.dart';
 import 'package:lichess_mobile/src/view/drills/drills_hub_screen.dart';
+import 'package:lichess_mobile/src/view/drills/opening_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/explorer/opening_explorer_screen.dart';
 import 'package:lichess_mobile/src/view/practice/practice_screen.dart';
 import 'package:lichess_mobile/src/view/settings/piece_set_screen.dart';
@@ -18,9 +20,23 @@ import 'package:lichess_mobile/src/widgets/platform.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
-/// All-in-One Chess Studio — 100% IN-APP! Zero external browser redirects.
-/// Reuses Lichess native OpeningExplorerScreen, PracticeScreen, CoordinateTrainingScreen,
-/// BoardEditorScreen, PieceSetScreen, plus our chessground DrillsHub, in-app VideoLibrary & Voice Studio.
+class _StudioItem {
+  const _StudioItem(this.icon, this.title, this.subtitle, this.onTap);
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+}
+
+class _StudioSection {
+  const _StudioSection(this.title, this.accent, this.items);
+  final String title;
+  final Color accent;
+  final List<_StudioItem> items;
+}
+
+/// Organized All-in-One Chess Studio — 100% IN-APP!
+/// Grouped into 5 clean sections without touching the official Learn tab.
 class AllInOneStudioScreen extends StatelessWidget {
   const AllInOneStudioScreen({super.key});
 
@@ -30,90 +46,208 @@ class AllInOneStudioScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = <(IconData, String, String, VoidCallback)>[
-      (Icons.track_changes_outlined, 'Drills Hub (Openings, Middlegame & Mates)', 'Official board & pieces with hints & sounds', () {
-        Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.opening));
-      }),
-      (Icons.video_library_outlined, 'In-App Video Library (Outside Learn)', 'Verified video player + live lichess.org/video', () {
-        Navigator.of(context).push(VideoLibraryScreen.buildRoute());
-      }),
-      (Icons.record_voice_over_outlined, 'Professional Voice Coach Studio', 'Studio AI Voice (Gemini TTS) & HD Voice picker', () {
-        Navigator.of(context).push(VoiceCoachSettingsScreen.buildRoute());
-      }),
-      (Icons.menu_book_outlined, 'Opening Explorer (Native)', 'Explore master & Lichess database inside the app', () {
-        Navigator.of(context).push(
-          OpeningExplorerScreen.buildRoute(
-            const AnalysisOptions.pgn(
-              id: StringId('standalone_opening_explorer'),
-              orientation: Side.white,
-              pgn: '',
-              isComputerAnalysisAllowed: false,
-              variant: Variant.standard,
+    final sections = <_StudioSection>[
+      _StudioSection(
+        'Coaching & Review',
+        const Color(0xFF3692E7),
+        [
+          _StudioItem(
+            Icons.psychology_alt_outlined,
+            'Coach Mode (Dr. Wolf Style)',
+            'Live hints, blunder warnings, take-backs & voice coach',
+            () => Navigator.of(context).push(CoachModeScreen.buildRoute()),
+          ),
+          _StudioItem(
+            Icons.record_voice_over_outlined,
+            'Professional Voice Coach Studio',
+            'Studio AI Voice (Gemini TTS) & HD neural voice picker',
+            () => Navigator.of(context).push(VoiceCoachSettingsScreen.buildRoute()),
+          ),
+          _StudioItem(
+            Icons.bookmark_outlined,
+            'Blunder Notebook',
+            'Saved game reviews & retry queue',
+            () => Navigator.of(context).push(buildScreenRoute(screen: const _BlunderNotebookScreen())),
+          ),
+        ],
+      ),
+      _StudioSection(
+        'Openings & Roadmap',
+        const Color(0xFF629924),
+        [
+          _StudioItem(
+            Icons.route_outlined,
+            'Opening Roadmap (By Style)',
+            'Fried Liver, Najdorf, London & 26 lines: Demo -> Test -> Drill',
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 0)),
+          ),
+          _StudioItem(
+            Icons.menu_book_outlined,
+            'All ECO Openings (3,600+ DB)',
+            'Search every official variation offline & drill it',
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 1)),
+          ),
+          _StudioItem(
+            Icons.style_outlined,
+            'My Opening Drill Deck',
+            'Saved openings queued for step-by-step memorization',
+            () => Navigator.of(context).push(OpeningRoadmapScreen.buildRoute(initialTab: 2)),
+          ),
+          _StudioItem(
+            Icons.library_books_outlined,
+            'Repertoire Builder & PGN Export',
+            'Save lines, starter templates & share PGN',
+            () => Navigator.of(context).push(buildScreenRoute(screen: const _RepertoireScreen())),
+          ),
+          _StudioItem(
+            Icons.explore_outlined,
+            'Opening Explorer (Native)',
+            'Explore master & Lichess database inside the app',
+            () => Navigator.of(context).push(
+              OpeningExplorerScreen.buildRoute(
+                const AnalysisOptions.pgn(
+                  id: StringId('standalone_opening_explorer'),
+                  orientation: Side.white,
+                  pgn: '',
+                  isComputerAnalysisAllowed: false,
+                  variant: Variant.standard,
+                ),
+              ),
             ),
           ),
-        );
-      }),
-      (Icons.school_outlined, 'Endgame Practice (Native)', 'Official interactive checkmates & rook endings', () {
-        Navigator.of(context).push(PracticeScreen.buildRoute());
-      }),
-      (Icons.grid_on_outlined, 'Coordinate Trainer (Native)', 'Official Lichess board vision & speed drill', () {
-        Navigator.of(context).push(CoordinateTrainingScreen.buildRoute());
-      }),
-      (Icons.bookmark_outlined, 'Blunder Notebook', 'Saved game reviews & retry queue', () {
-        Navigator.of(context).push(buildScreenRoute(screen: const _BlunderNotebookScreen()));
-      }),
-      (Icons.bolt_outlined, 'Daily Warmup Queue', 'Mixed opening, middlegame & endgame set', () {
-        Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.middlegame));
-      }),
-      (Icons.library_books_outlined, 'Repertoire Builder & PGN Export', 'Save lines, starter templates & share PGN', () {
-        Navigator.of(context).push(buildScreenRoute(screen: const _RepertoireScreen()));
-      }),
-      (Icons.explore_outlined, 'Endgame Rulebook', 'Lucena, Philidor, Opposition & square rule', () {
-        Navigator.of(context).push(buildScreenRoute(screen: const _EndgameGuideScreen()));
-      }),
-      (Icons.checklist_outlined, 'Tactical Pattern Checklist', 'Track fork, pin, skewer & mate mastery', () {
-        Navigator.of(context).push(buildScreenRoute(screen: const _PatternChecklistScreen()));
-      }),
-      (Icons.edit_note_outlined, 'Board Editor (Native)', 'Set up custom FEN positions inside the app', () {
-        Navigator.of(context).push(
-          BoardEditorScreen.buildRoute((
-            initialVariant: Variant.standard,
-            initialFen: null,
-            initialOrientation: null,
-          )),
-        );
-      }),
-      (Icons.extension_outlined, 'Piece Set & Board Style', 'Choose cburnett, merida, alpha & board theme', () {
-        Navigator.of(context).push(PieceSetScreen.buildRoute());
-      }),
-      (Icons.public_outlined, 'Lichess Video Browse (In-App)', 'Live lichess.org/video without leaving the app', () {
-        Navigator.of(context).push(
-          InAppWebViewScreen.buildRoute(
-            title: 'Lichess Video',
-            url: 'https://lichess.org/video',
+        ],
+      ),
+      _StudioSection(
+        'Drills & Practice',
+        const Color(0xFFE58F2A),
+        [
+          _StudioItem(
+            Icons.track_changes_outlined,
+            'Drills Hub (Openings, Middlegame & Mates)',
+            'Official board & pieces with hints & sounds',
+            () => Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.opening)),
           ),
-        );
-      }),
+          _StudioItem(
+            Icons.bolt_outlined,
+            'Daily Warmup Queue',
+            'Mixed opening, middlegame & endgame set',
+            () => Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.middlegame)),
+          ),
+          _StudioItem(
+            Icons.school_outlined,
+            'Endgame Practice (Native)',
+            'Official interactive checkmates & rook endings',
+            () => Navigator.of(context).push(PracticeScreen.buildRoute()),
+          ),
+          _StudioItem(
+            Icons.grid_on_outlined,
+            'Coordinate Trainer (Native)',
+            'Official Lichess board vision & speed drill',
+            () => Navigator.of(context).push(CoordinateTrainingScreen.buildRoute()),
+          ),
+          _StudioItem(
+            Icons.auto_stories_outlined,
+            'Endgame Rulebook',
+            'Lucena, Philidor, Opposition & square rule',
+            () => Navigator.of(context).push(buildScreenRoute(screen: const _EndgameGuideScreen())),
+          ),
+          _StudioItem(
+            Icons.checklist_outlined,
+            'Tactical Pattern Checklist',
+            'Track fork, pin, skewer & mate mastery',
+            () => Navigator.of(context).push(buildScreenRoute(screen: const _PatternChecklistScreen())),
+          ),
+        ],
+      ),
+      _StudioSection(
+        'Video & Media (Outside Learn)',
+        const Color(0xFF8E44AD),
+        [
+          _StudioItem(
+            Icons.video_library_outlined,
+            'In-App Video Library',
+            'Verified video player without leaving the app',
+            () => Navigator.of(context).push(VideoLibraryScreen.buildRoute()),
+          ),
+          _StudioItem(
+            Icons.public_outlined,
+            'Lichess Video Browse (In-App)',
+            'Live lichess.org/video in native WebView',
+            () => Navigator.of(context).push(
+              InAppWebViewScreen.buildRoute(
+                title: 'Lichess Video',
+                url: 'https://lichess.org/video',
+              ),
+            ),
+          ),
+        ],
+      ),
+      _StudioSection(
+        'Board & Style',
+        const Color(0xFF16A085),
+        [
+          _StudioItem(
+            Icons.edit_note_outlined,
+            'Board Editor (Native)',
+            'Set up custom FEN positions inside the app',
+            () => Navigator.of(context).push(
+              BoardEditorScreen.buildRoute((
+                initialVariant: Variant.standard,
+                initialFen: null,
+                initialOrientation: null,
+              )),
+            ),
+          ),
+          _StudioItem(
+            Icons.extension_outlined,
+            'Piece Set & Board Style',
+            'Choose cburnett, merida, alpha & board theme',
+            () => Navigator.of(context).push(PieceSetScreen.buildRoute()),
+          ),
+        ],
+      ),
     ];
 
     return PlatformScaffold(
       appBar: PlatformAppBar(title: const Text('All-in-One Chess Studio')),
-      body: ListView.separated(
-        padding: const EdgeInsets.all(14),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (context, idx) {
-          final (icon, title, sub, onTap) = items[idx];
-          return Card(
-            child: ListTile(
-              leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-              subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: onTap,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+        children: [
+          for (final section in sections) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: section.accent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    section.title,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
             ),
-          );
-        },
+            for (final item in section.items)
+              Card(
+                margin: const EdgeInsets.only(bottom: 7),
+                child: ListTile(
+                  leading: Icon(item.icon, color: section.accent),
+                  title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  subtitle: Text(item.subtitle, style: const TextStyle(fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: item.onTap,
+                ),
+              ),
+            const SizedBox(height: 4),
+          ],
+        ],
       ),
     );
   }

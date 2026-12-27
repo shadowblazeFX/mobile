@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 class StudioStore {
@@ -10,6 +11,9 @@ class StudioStore {
   static const String _kRepertoire = 'studio_repertoire_lines_v1';
   static const String _kBestCoord = 'studio_coord_best_v1';
   static const String _kCheckedPatterns = 'studio_checked_patterns_v1';
+  static const String _kOpeningStyle = 'studio_opening_style_v1';
+  static const String _kOpeningDrillDeck = 'studio_opening_drill_deck_v1';
+  static const String _kCoachStyle = 'studio_coach_style_v1';
 
   static Future<List<String>> getMasteredDrills() async {
     final p = await SharedPreferences.getInstance();
@@ -88,5 +92,53 @@ class StudioStore {
   static Future<void> setCheckedPatterns(List<String> list) async {
     final p = await SharedPreferences.getInstance();
     await p.setStringList(_kCheckedPatterns, list);
+  }
+
+  static Future<String> getOpeningStyle() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString(_kOpeningStyle) ?? 'aggressive';
+  }
+
+  static Future<void> setOpeningStyle(String style) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kOpeningStyle, style);
+  }
+
+  static Future<String> getCoachStyle() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString(_kCoachStyle) ?? 'mentor';
+  }
+
+  static Future<void> setCoachStyle(String style) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kCoachStyle, style);
+  }
+
+  static Future<List<Map<String, dynamic>>> getOpeningDrillDeck() async {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString(_kOpeningDrillDeck);
+    if (raw == null || raw.isEmpty) return <Map<String, dynamic>>[];
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  static Future<void> upsertOpeningDrill(Map<String, dynamic> entry) async {
+    final deck = await getOpeningDrillDeck();
+    final id = entry['id'] as String?;
+    final idx = deck.indexWhere((e) => e['id'] == id);
+    if (idx >= 0) {
+      deck[idx] = {...deck[idx], ...entry};
+    } else {
+      deck.insert(0, entry);
+    }
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kOpeningDrillDeck, jsonEncode(deck));
+  }
+
+  static Future<void> removeOpeningDrill(String id) async {
+    final deck = await getOpeningDrillDeck();
+    deck.removeWhere((e) => e['id'] == id);
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kOpeningDrillDeck, jsonEncode(deck));
   }
 }

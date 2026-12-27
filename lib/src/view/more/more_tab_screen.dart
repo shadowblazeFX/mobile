@@ -22,6 +22,8 @@ import 'package:lichess_mobile/src/view/clock/clock_tool_screen.dart';
 import 'package:lichess_mobile/src/view/explorer/opening_explorer_screen.dart';
 import 'package:lichess_mobile/src/view/message/contacts_screen.dart';
 import 'package:lichess_mobile/src/view/drills/drills_hub_screen.dart';
+import 'package:lichess_mobile/src/view/drills/coach_mode_screen.dart';
+import 'package:lichess_mobile/src/view/drills/opening_roadmap_screen.dart';
 import 'package:lichess_mobile/src/view/more/all_in_one_tools_screen.dart';
 import 'package:lichess_mobile/src/view/more/import_pgn_screen.dart';
 import 'package:lichess_mobile/src/view/watch/video_library_screen.dart';
@@ -167,6 +169,26 @@ class const _Body() extends ConsumerWidget {
                 title: Text(context.l10n.clock),
                 onTap: () {
                   Navigator.of(context).pushHidingTabBar(ClockToolScreen.buildRoute());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.route_outlined),
+                trailing: Theme.of(context).platform == TargetPlatform.iOS
+                    ? const CupertinoListTileChevron()
+                    : null,
+                title: const Text('Opening Roadmap (All Openings & Styles)'),
+                onTap: () {
+                  Navigator.of(context).pushHidingTabBar(OpeningRoadmapScreen.buildRoute());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.psychology_alt_outlined),
+                trailing: Theme.of(context).platform == TargetPlatform.iOS
+                    ? const CupertinoListTileChevron()
+                    : null,
+                title: const Text('Coach Mode (Dr. Wolf Style)'),
+                onTap: () {
+                  Navigator.of(context).pushHidingTabBar(CoachModeScreen.buildRoute());
                 },
               ),
               ListTile(
