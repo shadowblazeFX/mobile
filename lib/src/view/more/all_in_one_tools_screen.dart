@@ -1,16 +1,26 @@
-import 'dart:async';
-import 'dart:math';
+import 'package:dartchess/dartchess.dart';
+import 'package:lichess_mobile/src/model/analysis/analysis_controller.dart';
+import 'package:lichess_mobile/src/model/common/chess.dart';
+import 'package:lichess_mobile/src/model/common/id.dart';
 import 'package:lichess_mobile/src/utils/navigation.dart';
 import 'package:lichess_mobile/src/utils/studio_store.dart';
 import 'package:lichess_mobile/src/utils/voice_coach.dart';
+import 'package:lichess_mobile/src/view/board_editor/board_editor_screen.dart';
+import 'package:lichess_mobile/src/view/coordinate_training/coordinate_training_screen.dart';
 import 'package:lichess_mobile/src/view/drills/drills_data.dart';
 import 'package:lichess_mobile/src/view/drills/drills_hub_screen.dart';
+import 'package:lichess_mobile/src/view/explorer/opening_explorer_screen.dart';
+import 'package:lichess_mobile/src/view/practice/practice_screen.dart';
+import 'package:lichess_mobile/src/view/settings/piece_set_screen.dart';
+import 'package:lichess_mobile/src/view/watch/in_app_webview_screen.dart';
 import 'package:lichess_mobile/src/view/watch/video_library_screen.dart';
 import 'package:lichess_mobile/src/widgets/platform.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+/// All-in-One Chess Studio — 100% IN-APP! Zero external browser redirects.
+/// Reuses Lichess native OpeningExplorerScreen, PracticeScreen, CoordinateTrainingScreen,
+/// BoardEditorScreen, PieceSetScreen, plus our chessground DrillsHub, in-app VideoLibrary & Voice Studio.
 class AllInOneStudioScreen extends StatelessWidget {
   const AllInOneStudioScreen({super.key});
 
@@ -21,17 +31,42 @@ class AllInOneStudioScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = <(IconData, String, String, VoidCallback)>[
-      (Icons.bookmark_outlined, 'Blunder Notebook', 'Saved mistakes & review queue', () {
+      (Icons.track_changes_outlined, 'Drills Hub (Openings, Middlegame & Mates)', 'Official board & pieces with hints & sounds', () {
+        Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.opening));
+      }),
+      (Icons.video_library_outlined, 'In-App Video Library (Outside Learn)', 'Verified video player + live lichess.org/video', () {
+        Navigator.of(context).push(VideoLibraryScreen.buildRoute());
+      }),
+      (Icons.record_voice_over_outlined, 'Professional Voice Coach Studio', 'Studio AI Voice (Gemini TTS) & HD Voice picker', () {
+        Navigator.of(context).push(VoiceCoachSettingsScreen.buildRoute());
+      }),
+      (Icons.menu_book_outlined, 'Opening Explorer (Native)', 'Explore master & Lichess database inside the app', () {
+        Navigator.of(context).push(
+          OpeningExplorerScreen.buildRoute(
+            const AnalysisOptions.pgn(
+              id: StringId('standalone_opening_explorer'),
+              orientation: Side.white,
+              pgn: '',
+              isComputerAnalysisAllowed: false,
+              variant: Variant.standard,
+            ),
+          ),
+        );
+      }),
+      (Icons.school_outlined, 'Endgame Practice (Native)', 'Official interactive checkmates & rook endings', () {
+        Navigator.of(context).push(PracticeScreen.buildRoute());
+      }),
+      (Icons.grid_on_outlined, 'Coordinate Trainer (Native)', 'Official Lichess board vision & speed drill', () {
+        Navigator.of(context).push(CoordinateTrainingScreen.buildRoute());
+      }),
+      (Icons.bookmark_outlined, 'Blunder Notebook', 'Saved game reviews & retry queue', () {
         Navigator.of(context).push(buildScreenRoute(screen: const _BlunderNotebookScreen()));
       }),
       (Icons.bolt_outlined, 'Daily Warmup Queue', 'Mixed opening, middlegame & endgame set', () {
-        Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.opening));
+        Navigator.of(context).push(DrillsHubScreen.buildRoute(initialCategory: DrillCategory.middlegame));
       }),
-      (Icons.menu_book_outlined, 'Repertoire Builder & PGN Export', 'Save lines & share PGN', () {
+      (Icons.library_books_outlined, 'Repertoire Builder & PGN Export', 'Save lines, starter templates & share PGN', () {
         Navigator.of(context).push(buildScreenRoute(screen: const _RepertoireScreen()));
-      }),
-      (Icons.grid_on_outlined, 'Coordinate Sprint (30s)', 'Fast board vision trainer with high score', () {
-        Navigator.of(context).push(buildScreenRoute(screen: const _CoordinateSprintScreen()));
       }),
       (Icons.explore_outlined, 'Endgame Rulebook', 'Lucena, Philidor, Opposition & square rule', () {
         Navigator.of(context).push(buildScreenRoute(screen: const _EndgameGuideScreen()));
@@ -39,24 +74,32 @@ class AllInOneStudioScreen extends StatelessWidget {
       (Icons.checklist_outlined, 'Tactical Pattern Checklist', 'Track fork, pin, skewer & mate mastery', () {
         Navigator.of(context).push(buildScreenRoute(screen: const _PatternChecklistScreen()));
       }),
-      (Icons.record_voice_over_outlined, 'Voice Coach Settings', 'Toggle TTS voice & playback speed', () {
-        Navigator.of(context).push(buildScreenRoute(screen: const _VoiceCoachSettingsScreen()));
+      (Icons.edit_note_outlined, 'Board Editor (Native)', 'Set up custom FEN positions inside the app', () {
+        Navigator.of(context).push(
+          BoardEditorScreen.buildRoute((
+            initialVariant: Variant.standard,
+            initialFen: null,
+            initialOrientation: null,
+          )),
+        );
       }),
-      (Icons.video_library_outlined, 'Video Library (Outside Learn)', 'Curated lichess.org/video hub', () {
-        Navigator.of(context).push(VideoLibraryScreen.buildRoute());
+      (Icons.extension_outlined, 'Piece Set & Board Style', 'Choose cburnett, merida, alpha & board theme', () {
+        Navigator.of(context).push(PieceSetScreen.buildRoute());
       }),
-      (Icons.open_in_browser_outlined, 'Lichess Opening Explorer Web', 'Open lichess.org/opening', () {
-        launchUrl(Uri.parse('https://lichess.org/opening'), mode: LaunchMode.externalApplication);
-      }),
-      (Icons.school_outlined, 'Endgame Practice Web', 'Open lichess.org/practice', () {
-        launchUrl(Uri.parse('https://lichess.org/practice'), mode: LaunchMode.externalApplication);
+      (Icons.public_outlined, 'Lichess Video Browse (In-App)', 'Live lichess.org/video without leaving the app', () {
+        Navigator.of(context).push(
+          InAppWebViewScreen.buildRoute(
+            title: 'Lichess Video',
+            url: 'https://lichess.org/video',
+          ),
+        );
       }),
     ];
 
     return PlatformScaffold(
-      appBar: PlatformAppBar(title: const Text('All-in-One Chess Tools')),
+      appBar: PlatformAppBar(title: const Text('All-in-One Chess Studio')),
       body: ListView.separated(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         itemCount: items.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (context, idx) {
@@ -64,8 +107,8 @@ class AllInOneStudioScreen extends StatelessWidget {
           return Card(
             child: ListTile(
               leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text(sub),
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+              subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
               trailing: const Icon(Icons.chevron_right),
               onTap: onTap,
             ),
@@ -123,17 +166,18 @@ class _BlunderNotebookScreenState extends State<_BlunderNotebookScreen> {
                         final copy = List<Map<String, dynamic>>.from(_notes);
                         copy[idx] = {...n, 'solved': !solved};
                         await StudioStore.saveBlunderNotes(copy);
-                        setState(() => _notes = copy);
+                        if (mounted) setState(() => _notes = copy);
                       },
                     ),
-                    title: Text((n['title'] ?? 'Reviewed Game').toString()),
-                    subtitle: Text((n['summary'] ?? '').toString()),
+                    title: Text(n['title'] as String? ?? 'Saved Game'),
+                    subtitle: Text('${n['opening'] ?? ''}\n${n['summary'] ?? ''}'),
+                    isThreeLine: true,
                     trailing: IconButton(
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
                         final copy = List<Map<String, dynamic>>.from(_notes)..removeAt(idx);
                         await StudioStore.saveBlunderNotes(copy);
-                        setState(() => _notes = copy);
+                        if (mounted) setState(() => _notes = copy);
                       },
                     ),
                   ),
@@ -159,8 +203,27 @@ class _RepertoireScreenState extends State<_RepertoireScreen> {
   @override
   void initState() {
     super.initState();
-    StudioStore.getRepertoireLines().then((l) {
-      if (mounted) setState(() => _lines = l);
+    StudioStore.getRepertoireLines().then((list) async {
+      if (list.isEmpty) {
+        final starters = <Map<String, dynamic>>[
+          {
+            'name': 'Italian Game — Giuoco Piano',
+            'pgn': '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3',
+          },
+          {
+            'name': 'London System Setup',
+            'pgn': '1. d4 d5 2. Bf4 Nf6 3. Nf3 e6 4. e3 c5 5. c3',
+          },
+          {
+            'name': 'Caro-Kann Classical',
+            'pgn': '1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Bf5',
+          },
+        ];
+        await StudioStore.saveRepertoireLines(starters);
+        if (mounted) setState(() => _lines = starters);
+      } else {
+        if (mounted) setState(() => _lines = list);
+      }
     });
   }
 
@@ -171,12 +234,12 @@ class _RepertoireScreenState extends State<_RepertoireScreen> {
     super.dispose();
   }
 
-  Future<void> _add() async {
+  Future<void> _addLine() async {
     final name = _nameCtrl.text.trim();
     final pgn = _pgnCtrl.text.trim();
     if (name.isEmpty || pgn.isEmpty) return;
-    final next = [
-      <String, dynamic>{'name': name, 'pgn': pgn},
+    final next = <Map<String, dynamic>>[
+      {'name': name, 'pgn': pgn},
       ..._lines,
     ];
     await StudioStore.saveRepertoireLines(next);
@@ -194,14 +257,17 @@ class _RepertoireScreenState extends State<_RepertoireScreen> {
         children: [
           TextField(
             controller: _nameCtrl,
-            decoration: const InputDecoration(labelText: 'Opening line name', border: OutlineInputBorder()),
+            decoration: const InputDecoration(
+              labelText: 'Line name (e.g., Sicilian Najdorf)',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _pgnCtrl,
-            maxLines: 3,
+            maxLines: 2,
             decoration: const InputDecoration(
-              labelText: 'PGN moves (e.g. 1. e4 e5 2. Nf3 Nc6 3. Bc4)',
+              labelText: 'Moves / PGN (e.g., 1. e4 c5 2. Nf3 d6 3. d4 cxd4)',
               border: OutlineInputBorder(),
             ),
           ),
@@ -209,7 +275,7 @@ class _RepertoireScreenState extends State<_RepertoireScreen> {
           FilledButton.icon(
             icon: const Icon(Icons.save_outlined),
             label: const Text('Save Line'),
-            onPressed: _add,
+            onPressed: _addLine,
           ),
           const SizedBox(height: 16),
           ..._lines.asMap().entries.map((entry) {
@@ -218,23 +284,42 @@ class _RepertoireScreenState extends State<_RepertoireScreen> {
             return Card(
               margin: const EdgeInsets.only(bottom: 10),
               child: ListTile(
-                title: Text((l['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text((l['pgn'] ?? '').toString()),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+                title: Text(l['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(l['pgn'] as String? ?? ''),
+                trailing: Wrap(
+                  spacing: 2,
                   children: [
                     IconButton(
+                      tooltip: 'Open in Explorer',
+                      icon: const Icon(Icons.menu_book_outlined),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          OpeningExplorerScreen.buildRoute(
+                            AnalysisOptions.pgn(
+                              id: StringId('rep_$idx'),
+                              orientation: Side.white,
+                              pgn: l['pgn'] as String? ?? '',
+                              isComputerAnalysisAllowed: false,
+                              variant: Variant.standard,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Share PGN',
                       icon: const Icon(Icons.share_outlined),
                       onPressed: () => SharePlus.instance.share(
                         ShareParams(text: '${l['name']}\n${l['pgn']}'),
                       ),
                     ),
                     IconButton(
+                      tooltip: 'Delete',
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
-                        final copy = List<Map<String, dynamic>>.from(_lines)..removeAt(idx);
-                        await StudioStore.saveRepertoireLines(copy);
-                        setState(() => _lines = copy);
+                        final next = List<Map<String, dynamic>>.from(_lines)..removeAt(idx);
+                        await StudioStore.saveRepertoireLines(next);
+                        if (mounted) setState(() => _lines = next);
                       },
                     ),
                   ],
@@ -248,171 +333,65 @@ class _RepertoireScreenState extends State<_RepertoireScreen> {
   }
 }
 
-class _CoordinateSprintScreen extends StatefulWidget {
-  const _CoordinateSprintScreen();
-
-  @override
-  State<_CoordinateSprintScreen> createState() => _CoordinateSprintScreenState();
-}
-
-class _CoordinateSprintScreenState extends State<_CoordinateSprintScreen> {
-  static const _files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-  final _rng = Random();
-  Timer? _timer;
-  bool _running = false;
-  int _timeLeft = 30;
-  int _score = 0;
-  int _best = 0;
-  String _target = 'e4';
-
-  @override
-  void initState() {
-    super.initState();
-    StudioStore.getBestCoordScore().then((b) {
-      if (mounted) setState(() => _best = b);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  String _nextTarget() => '${_files[_rng.nextInt(8)]}${1 + _rng.nextInt(8)}';
-
-  void _start() {
-    _timer?.cancel();
-    setState(() {
-      _running = true;
-      _timeLeft = 30;
-      _score = 0;
-      _target = _nextTarget();
-    });
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) async {
-      if (_timeLeft <= 1) {
-        t.cancel();
-        await StudioStore.setBestCoordScore(_score);
-        final best = await StudioStore.getBestCoordScore();
-        if (mounted) {
-          setState(() {
-            _running = false;
-            _timeLeft = 0;
-            _best = best;
-          });
-        }
-      } else {
-        if (mounted) setState(() => _timeLeft--);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PlatformScaffold(
-      appBar: PlatformAppBar(title: const Text('Coordinate Sprint')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Score: $_score', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              Text('Time: ${_timeLeft}s', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              Text('Best: $_best', style: const TextStyle(fontSize: 16, color: Color(0xFFD89B2B))),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: Text(
-              _running ? _target : 'Ready',
-              style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800),
-            ),
-          ),
-          const SizedBox(height: 12),
-          AspectRatio(
-            aspectRatio: 1,
-            child: GridView.builder(
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 8),
-              itemCount: 64,
-              itemBuilder: (context, idx) {
-                final rank = 8 - (idx ~/ 8);
-                final fileIdx = idx % 8;
-                final sq = '${_files[fileIdx]}$rank';
-                final isLight = (fileIdx + rank) % 2 == 0;
-                return GestureDetector(
-                  onTap: () {
-                    if (!_running) return;
-                    if (sq == _target) {
-                      setState(() {
-                        _score++;
-                        _target = _nextTarget();
-                      });
-                    }
-                  },
-                  child: Container(
-                    color: isLight ? const Color(0xFFF0D9B5) : const Color(0xFFB58863),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _start,
-            child: Text(_running ? 'Restart Sprint' : 'Start 30s Sprint'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _EndgameGuideScreen extends StatelessWidget {
   const _EndgameGuideScreen();
 
   @override
   Widget build(BuildContext context) {
-    final cards = <(String, String, String?)>[
-      ('Rule of the Square', 'Check instantly if a king can catch a passed pawn by counting the square to promotion.', 'eg-opposition'),
-      ('Lucena Position (Bridge)', 'Lift your rook to the 4th rank to shield vertical checks while the pawn promotes.', 'eg-lucena'),
-      ('Philidor Defense (Draw)', 'Hold the 3rd/6th rank passively until the pawn advances, then check endlessly from behind.', 'eg-philidor'),
-      ('Direct Opposition', 'Whoever does NOT have to move holds opposition and controls the entry squares.', 'eg-opposition'),
-      ('Wrong-Color Rook Pawn', 'A bishop plus rook pawn draws if the defending king reaches the unguarded corner.', null),
-      ('King & Rook Box Mate', 'Shrink the enemy king rectangle quietly before mating in direct opposition.', 'eg-kr-mate'),
+    final guides = <(String, String, String?)>[
+      (
+        'Lucena Position (Bridge)',
+        'Cut off the enemy king, lift your rook to the 4th rank, then step out and block vertical checks.',
+        'eg-lucena',
+      ),
+      (
+        'Philidor Defense (Draw)',
+        'Hold your rook on the 3rd/6th rank until the pawn pushes forward, then check endlessly from behind.',
+        'eg-philidor',
+      ),
+      (
+        'Direct Opposition',
+        'When kings face each other with one square between, the side NOT to move holds the opposition.',
+        'eg-opposition',
+      ),
+      (
+        'King & Rook Box Mate',
+        'Shrink the enemy king into an ever-smaller rectangle before snapping checkmate in opposition.',
+        'eg-kr-mate',
+      ),
+      (
+        'Arabian Checkmate',
+        'Knight protects the rook on the corner rank while controlling the escape square diagonally.',
+        'eg-arabian',
+      ),
+      (
+        'Ladder (Two Rooks) Mate',
+        'Alternate checks on adjacent ranks/files while keeping both rooks safe from the opposing king.',
+        'eg-ladder',
+      ),
     ];
+
     return PlatformScaffold(
       appBar: PlatformAppBar(title: const Text('Endgame Rulebook')),
       body: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: cards.length,
+        itemCount: guides.length,
         itemBuilder: (context, idx) {
-          final (title, rule, drillId) = cards[idx];
+          final (title, rule, drillId) = guides[idx];
           return Card(
             margin: const EdgeInsets.only(bottom: 10),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  Text(rule),
-                  if (drillId != null) ...[
-                    const SizedBox(height: 10),
-                    FilledButton.tonal(
-                      onPressed: () => Navigator.of(context).push(
+            child: ListTile(
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(rule),
+              trailing: drillId != null ? const Icon(Icons.play_arrow_rounded, color: Color(0xFF3692E7)) : null,
+              onTap: drillId != null
+                  ? () => Navigator.of(context).push(
                         DrillsHubScreen.buildRoute(
                           initialCategory: DrillCategory.endgame,
                           initialDrillId: drillId,
                         ),
-                      ),
-                      child: const Text('Practice Drill'),
-                    ),
-                  ],
-                ],
-              ),
+                      )
+                  : null,
             ),
           );
         },
@@ -430,115 +409,344 @@ class _PatternChecklistScreen extends StatefulWidget {
 
 class _PatternChecklistScreenState extends State<_PatternChecklistScreen> {
   static const _patterns = [
-    'Knight Fork & Royal Fork',
-    'Pin & Relative Pin',
-    'Skewer Along Open File',
-    'Deflection & Overloaded Defender',
-    'Discovered Attack / Double Check',
-    'Back-Rank Mate Motif',
-    'Smothered Mate (Philidor Legacy)',
-    'Greek Gift Bxh7+ Sacrifice',
-    'Opposition & Zugzwang',
-    'Lucena Bridge & Philidor 3rd Rank',
+    'Knight Fork',
+    'Absolute Pin',
+    'Skewer',
+    'Discovered Check',
+    'Back-Rank Deflection',
+    'Greek Gift Bxh7+',
+    'Smothered Mate',
+    'Arabian Mate',
+    'Lucena Bridge',
+    'Philidor Draw',
   ];
+
   List<String> _checked = const [];
 
   @override
   void initState() {
     super.initState();
-    StudioStore.getCheckedPatterns().then((l) {
-      if (mounted) setState(() => _checked = l);
+    StudioStore.getCheckedPatterns().then((list) {
+      if (mounted) setState(() => _checked = list);
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final pct = (_checked.length / _patterns.length).clamp(0.0, 1.0);
     return PlatformScaffold(
-      appBar: PlatformAppBar(title: const Text('Tactical Pattern Checklist')),
-      body: ListView.builder(
-        itemCount: _patterns.length,
-        itemBuilder: (context, idx) {
-          final p = _patterns[idx];
-          final isChecked = _checked.contains(p);
-          return CheckboxListTile(
-            value: isChecked,
-            title: Text(p),
-            onChanged: (v) async {
-              final next = Set<String>.from(_checked);
-              if (v == true) {
-                next.add(p);
-              } else {
-                next.remove(p);
-              }
-              await StudioStore.setCheckedPatterns(next.toList());
-              setState(() => _checked = next.toList());
-            },
-          );
-        },
+      appBar: PlatformAppBar(title: const Text('Tactical Checklist')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Pattern Mastery', style: TextStyle(fontWeight: FontWeight.w600)),
+                    Text('${_checked.length} / ${_patterns.length}', style: const TextStyle(color: Color(0xFF81B64C))),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(value: pct, minHeight: 6, color: const Color(0xFF629924)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(8),
+              itemCount: _patterns.length,
+              itemBuilder: (context, idx) {
+                final name = _patterns[idx];
+                final done = _checked.contains(name);
+                return CheckboxListTile(
+                  value: done,
+                  title: Text(name),
+                  onChanged: (v) async {
+                    final set = _checked.toSet();
+                    if (v == true) {
+                      set.add(name);
+                    } else {
+                      set.remove(name);
+                    }
+                    final next = set.toList();
+                    await StudioStore.setCheckedPatterns(next);
+                    if (mounted) setState(() => _checked = next);
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _VoiceCoachSettingsScreen extends StatefulWidget {
-  const _VoiceCoachSettingsScreen();
+/// Professional Voice Coach Studio — supports Studio AI Voice (Gemini TTS 24kHz WAV)
+/// AND ranked HD Cloud/Network Android voices with live voice picker & preview!
+class VoiceCoachSettingsScreen extends StatefulWidget {
+  const VoiceCoachSettingsScreen({super.key});
+
+  static Route<dynamic> buildRoute() {
+    return buildScreenRoute(screen: const VoiceCoachSettingsScreen());
+  }
 
   @override
-  State<_VoiceCoachSettingsScreen> createState() => _VoiceCoachSettingsScreenState();
+  State<VoiceCoachSettingsScreen> createState() => _VoiceCoachSettingsScreenState();
 }
 
-class _VoiceCoachSettingsScreenState extends State<_VoiceCoachSettingsScreen> {
+class _VoiceCoachSettingsScreenState extends State<VoiceCoachSettingsScreen> {
+  final _apiKeyCtrl = TextEditingController();
+  final _endpointCtrl = TextEditingController();
+
   bool _enabled = true;
+  String _mode = 'hd_voice'; // 'hd_voice' | 'studio_ai'
   double _rate = 1.0;
+  double _pitch = 0.96;
+  String _voiceName = '';
+  String _persona = 'Charon';
+  List<VoiceOption> _voices = const [];
+  String _status = '';
+  bool _loadingVoices = true;
 
   @override
   void initState() {
     super.initState();
-    VoiceCoach.isEnabled().then((e) {
-      if (mounted) setState(() => _enabled = e);
-    });
-    VoiceCoach.getRate().then((r) {
-      if (mounted) setState(() => _rate = r);
+    VoiceCoach.setListeners(
+      onStart: () {
+        if (mounted) setState(() => _status = 'Playing voice preview…');
+      },
+      onDone: () {
+        if (mounted && _status.startsWith('Playing')) setState(() => _status = 'Preview finished.');
+      },
+      onError: (msg) {
+        if (mounted) setState(() => _status = msg);
+      },
+    );
+    _load();
+  }
+
+  Future<void> _load() async {
+    final enabled = await VoiceCoach.isEnabled();
+    final mode = await VoiceCoach.getMode();
+    final rate = await VoiceCoach.getRate();
+    final pitch = await VoiceCoach.getPitch();
+    final voiceName = await VoiceCoach.getVoiceName();
+    final persona = await VoiceCoach.getStudioPersona();
+    final apiKey = await VoiceCoach.getApiKey();
+    final endpoint = await VoiceCoach.getCustomEndpoint();
+    final voices = await VoiceCoach.getVoices();
+    if (!mounted) return;
+    _apiKeyCtrl.text = apiKey;
+    _endpointCtrl.text = endpoint;
+    setState(() {
+      _enabled = enabled;
+      _mode = mode;
+      _rate = rate;
+      _pitch = pitch;
+      _voiceName = voiceName;
+      _persona = persona;
+      _voices = voices;
+      _loadingVoices = false;
     });
   }
 
   @override
+  void dispose() {
+    VoiceCoach.clearListeners();
+    _apiKeyCtrl.dispose();
+    _endpointCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return PlatformScaffold(
-      appBar: PlatformAppBar(title: const Text('Voice Coach Settings')),
+      appBar: PlatformAppBar(title: const Text('Voice Coach Studio')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           SwitchListTile(
-            title: const Text('Enable Voice Coach (Android TTS)'),
-            subtitle: const Text('Read game review notes and drill concepts aloud'),
+            title: const Text('Enable Voice Coach'),
+            subtitle: const Text('Speak review summaries & drill concepts aloud'),
             value: _enabled,
             onChanged: (v) async {
-              await VoiceCoach.setEnabled(v);
               setState(() => _enabled = v);
+              await VoiceCoach.setEnabled(v);
             },
           ),
-          const SizedBox(height: 12),
+          const Divider(),
+          Text('Voice Engine', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'hd_voice', icon: Icon(Icons.graphic_eq), label: Text('HD Neural Voice')),
+              ButtonSegment(value: 'studio_ai', icon: Icon(Icons.auto_awesome), label: Text('Studio AI (TTS)')),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (sel) async {
+              final next = sel.first;
+              setState(() => _mode = next);
+              await VoiceCoach.setMode(next);
+            },
+          ),
+          const SizedBox(height: 16),
+          if (_mode == 'studio_ai') ...[
+            Text('Studio AI Coach Persona (24kHz WAV)', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            ...kStudioVoicePersonas.map((p) {
+              return Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  leading: Icon(
+                    _persona == p.id ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                    color: _persona == p.id ? const Color(0xFF3692E7) : null,
+                  ),
+                  title: Text(p.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(p.subtitle, style: const TextStyle(fontSize: 12)),
+                  onTap: () async {
+                    setState(() => _persona = p.id);
+                    await VoiceCoach.setStudioPersona(p.id);
+                  },
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _apiKeyCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Gemini API Key (stored only on this device)',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: VoiceCoach.setApiKey,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _endpointCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Optional Custom /api/tts Server URL',
+                hintText: 'https://your-server.example/api/tts',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: VoiceCoach.setCustomEndpoint,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Uses gemini-3.8-flash-lite-tts for studio grandmaster narration. Add either a Gemini API key or your own /api/tts URL. Audio clips are cached locally.',
+              style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ] else ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Pick HD Voice (Cloud Neural Ranked First)', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+                IconButton(
+                  tooltip: 'Refresh voices',
+                  icon: const Icon(Icons.refresh, size: 18),
+                  onPressed: _load,
+                ),
+              ],
+            ),
+            if (_loadingVoices)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator.adaptive()),
+              )
+            else if (_voices.isEmpty)
+              const Text(
+                'No extra English neural voices reported by this device yet. Switch to Studio AI (TTS) for real studio narration.',
+                style: TextStyle(fontSize: 12),
+              )
+            else
+              Card(
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    value: _voices.any((v) => v.name == _voiceName) ? _voiceName : '',
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Auto — Highest Quality Neural Voice'),
+                      ),
+                      ..._voices.map(
+                        (v) => DropdownMenuItem(
+                          value: v.name,
+                          child: Text(v.label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) async {
+                      final next = val ?? '';
+                      setState(() => _voiceName = next);
+                      await VoiceCoach.setVoiceName(next);
+                    },
+                  ),
+                ),
+              ),
+          ],
+          const SizedBox(height: 16),
           Text('Speech Rate: ${_rate.toStringAsFixed(2)}x'),
           Slider(
-            min: 0.7,
-            max: 1.4,
-            divisions: 7,
             value: _rate,
+            min: 0.75,
+            max: 1.45,
+            divisions: 14,
             onChanged: (v) async {
-              await VoiceCoach.setRate(v);
               setState(() => _rate = v);
+              await VoiceCoach.setRate(v);
             },
           ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            icon: const Icon(Icons.volume_up_outlined),
-            label: const Text('Test Voice Coach'),
-            onPressed: () => VoiceCoach.speak(
-              'Voice coach is active! Check your accuracy, blunders, and opening drills right inside Lichess Mobile.',
-              rate: _rate,
+          if (_mode == 'hd_voice') ...[
+            Text('Voice Pitch: ${_pitch.toStringAsFixed(2)}'),
+            Slider(
+              value: _pitch,
+              min: 0.80,
+              max: 1.20,
+              divisions: 16,
+              onChanged: (v) async {
+                setState(() => _pitch = v);
+                await VoiceCoach.setPitch(v);
+              },
             ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('Test Voice'),
+                  onPressed: () {
+                    setState(() => _status = 'Starting voice preview…');
+                    VoiceCoach.speak(
+                      'Brilliant move! Sacrificing the knight opens the center and forces checkmate.',
+                      rate: _rate,
+                      force: true,
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.stop_rounded),
+                label: const Text('Stop'),
+                onPressed: VoiceCoach.stop,
+              ),
+            ],
           ),
+          if (_status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(_status, style: const TextStyle(fontSize: 12, color: Color(0xFF3692E7))),
+            ),
         ],
       ),
     );
